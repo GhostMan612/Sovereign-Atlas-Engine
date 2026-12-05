@@ -67,3 +67,15 @@ Fit here. Corrections, verified in code: C11 — no release.yml in any repo's ow
 Decisions for Glenn: D2 signing route (upload key + CI secret vs Azure Trusted Signing ~$10/mo vs SignPath free for OSS — still open; no keystore exists anywhere); D3 release.yml adoption order (Atlas #10 first, or LexiForge K2, or HuntingDog — token-blocked, draft-from-here, Glenn applies); D5 targetSdk 36 for LexiForge/IndiOSINT/Atlas (already past the gate); D6 Kotlin bump to 2.2+ in three repos; D8 backup — Atlas offline_packs exclusion.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/play-billing-release-master-handbook-notes.md` (338 lines) on Phoenix's side.
+
+# Offline Mesh / CRDT Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 5 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `offline_mesh_crdt_complete_masterbook_2_gc7k.pdf` — Offline Mesh / CRDT Complete 10-Pack Masterbook, all 10 packs, 12 pp (Pack 10 is 3 pp, first in file order; Packs 1–9 are 1 dense page each). Packs: 1 Transports & Permissions (BLE/Nearby/Wi-Fi Direct/Wi-Fi Aware/LoRa, neverForLocation); 2 BLE GATT, Queue & MTU (sequential Mutex queue, MTU 517, GATT 133, gatt.close()); 3 Nearby & Wi-Fi Direct (P2P_CLUSTER/STAR, BYTES vs FILE, authDigits, AOSP fallback); 4 CRDTs & HLC Clocks (HLC, per-field LWW, OR-Set, tombstones); 5 Merkle-DAG & Delta Sync (SHA-256 content addressing, HELLO/WANT/BATCH, CBOR); 6 Local-First SQLite Sync (append-only sync_ops, peer cursors, WAL, UUID keys); 7 Mesh E2EE & QR Pairing (Ed25519, X25519 ECDH, AEAD, replay nonces, SAS); 8 Gossip, TTL & DTN (store-and-forward, ttlHops cap, seenCache LRU, jitter); 9 Chaos Simulator & CI (seeded drop/skew/partition, Strong Eventual Consistency); 10 Gallery (4 blueprints, 22-row decoder, 3 templates, Top 8 rules).
+
+Fit here. Corrections, verified in code: C4 — Pack 2's GATT discipline is built in Atlas (gattMutex.withLock + close() calls gatt?.close() — verified). C7 — neverForLocation is ADOPTED in Atlas (manifest :19–20). Verify, don't re-add. C3 — MTU: the book's 517 is the Android max, not what Atlas uses (512, PREFERRED_MTU, the Meshtastic frame cap). Do not "fix" it to 517 on the book's say-so. C8 — the book names Meshtastic twice and says NOTHING about licensing — third book in a row. Zero licen hits in 12 pages. Atlas issue #16 is still the distribution blocker. Packs 4–9 are new ground here. Still holding from the Dec 4 audit: B2 tile cache vs map repository in two different directories; C1 BLANK_STYLE_TERRAIN declares a terrain source that doesn't exist; D1/D2/D3 (targetSdk 35, no minified release, no 16 KB proof); Meshtastic licensing #16 the distribution blocker.
+
+Decisions for Glenn: D7 Atlas Meshtastic licensing #16 (book adds nothing; does the decision change?); D8 Atlas MTU 512 vs 517 (keep 512); D1 Pack 4/5/6 scope (audit decides).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/offline-mesh-crdt-master-handbook-notes.md` (477 lines) on Phoenix's side.
