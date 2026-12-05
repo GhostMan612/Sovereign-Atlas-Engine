@@ -1,0 +1,13 @@
+# Transit, GTFS / GTFS-RT & Offline Multimodal Routing Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 5 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `transit_gtfs_multimodal_routing_complete_masterbook_8_pg2x.pdf` — Transit, GTFS / GTFS-RT & Offline Multimodal Routing Complete 10-Pack Masterbook, all 10 packs, 12 pp (Pack 10 first in file order, 3 pp; Packs 1–9 at 1 pp each). Real Title/Subject/Keywords metadata. Packs: 1 GTFS Core & Time Math; 2 Offline SQLite & Shapes; 3 GTFS Realtime Protobuf; 4 Static + RT ETA Fusion; 5 RAPTOR & CSA Routing; 6 Multimodal Street Engines; 7 Fares v2, Headways & A11y; 8 Live Maps & Stop Alerts; 9 Validation & Routing CI; 10 Gallery, Decoder & Index (4 blueprints, 22-row decoder, 4 agent prompts, Top 10 Golden Rules).
+
+Fit here: zero GTFS in Atlas (zero `gtfs` hits in any `.kt` file) — this book is written for Metro IntelliTrip, and Atlas is a Pack 8 + Pack 6 adjacency fit. Pack 8: MBTiles offline basemap under SQLite `shapes.txt` polylines is the Atlas offline-map surface — B2 still live (`AndroidOfflineMapRepository.kt:40` lists `getExternalFilesDir("mbtiles")` while the tile cache reads `filesDir/offline_packs`, `OfflinePacks.kt:16`; backup rules still exclude only `atlas_chat_outbox.xml`). Pack 6: Atlas already has the on-device street router the book describes — `RoutingSupport.kt` (`SqliteRoutingGraphReader`, `RoutingNode`/`RoutingEdge` with elevation, slope, `trailType`) and `AndroidRoadGraphLoader.kt` (`RoadNode`/`RoadEdge` with `speedKmh`, `roadClass`, `surface`, sidecar-verified bundles) — for roads/trails, not transit. The book's access-walk router shape (real street sidewalks, not crow-flies; barriers; footpath tables) is the lens on that graph.
+
+Corrections, verified in code: Pack 2's `WITHOUT ROWID` SQLite schema is a migration alternative, not a description of any Atlas code; the atomic-swap half IS the discipline to hold (`.tmp` + `integrity_check` + rename). The book's "12 Pages Total" and 22-row decoder count verified. Still holding from the Dec 4 audit: B2 (two pack directories); C1 (BLANK_STYLE_TERRAIN declares a terrain source that doesn't exist); D1/D2/D3 (targetSdk 35, no minified release, no 16 KB proof); Meshtastic licensing issue #16 is the distribution blocker.
+
+Decisions for Glenn: G2 canonical pack directory (still open — no book answers it); Pack 6 adjacency — does the SQLite road graph adopt the book's footpath/transfer model, or stay roads/trails-only?
+
+Working notes (tuned to this repo): `~/workspace/research_notes/transit-gtfs-multimodal-routing-master-handbook-notes.md` on Phoenix's side.
