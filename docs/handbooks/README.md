@@ -6,6 +6,6 @@ Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent workin
 
 Fit: this repo is the only one using both halves of the load-bearing split — MBTiles basemap layer vs KML overlay layer (rendered as GeoJSON at runtime). Keep that distinction exact.
 
-Two corrections that override the handbook: its strict KML "no spaces after commas" rule contradicts the shipped parser — KmlStreamingParserV5.kt:632–638 splits on whitespace, splits on ',', trims each part — more lenient, correctly; do not regress it. And its "zero API-key lock-in / open-source" MapLibre claims must not be read as "ready to ship" — Meshtastic licensing is still the distribution blocker (issue #16).
+Two corrections that override the handbook: its strict KML "no spaces after commas" rule contradicts the shipped parser — KmlStreamingParser.kt:632–639 splits on whitespace, splits on ',', trims each part — more lenient, correctly; do not regress it. And its "zero API-key lock-in / open-source" MapLibre claims must not be read as "ready to ship" — Meshtastic licensing is still the distribution blocker (issue #16).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/geo-maplibre-master-handbook-notes.md` on Phoenix's side.
