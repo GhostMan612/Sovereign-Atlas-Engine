@@ -1,0 +1,13 @@
+# Android Sensors / GNSS / CameraX Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `android_sensors_gnss_camerax_complete_masterbook_15_xcdv.pdf` — Android Sensors / GNSS / CameraX Complete 10-Pack Masterbook, all 10 packs, 21 pp (Offline GNSS & LocationManager; Track Recording/GPX/Battery; Compass/Barometer/Fusion; CameraX Preview & Capture; EXIF/Geotagging/Thumbnails; Field Math/Grids/Solar-Lunar; BLE/Wi-Fi Direct/USB OTG; Permissions/MediaStore/Doze; Field Testing & Device QA; Master Index & Visual Gallery)
+
+Fit here, first: Pack 1 (engine exists; add GnssStatus lock UI, elapsedRealtimeNanos age math, callbackFlow wrapper), Pack 2 (drift filter + GPX/GeoJSON export; GeoJSON already consumable), Pack 3 (compass HUD — new work; no sensor code verified in any repo), Pack 6 (Haversine/bearing/MGRS/UTM/SunCalc, pure-Kotlin, JVM-testable), Pack 8 (FGS declared; permission flow + MediaStore export missing), Pack 9 (leak checks). Atlas already has the FGS location plumbing the book prescribes (manifest: ACCESS_FINE_LOCATION, FOREGROUND_SERVICE, FOREGROUND_SERVICE_LOCATION, FOREGROUND_SERVICE_CONNECTED_DEVICE, service foregroundServiceType="location|connectedDevice") and real GPS_PROVIDER code (AndroidLocationSource.kt:150-151, AndroidLocationEngine.kt:190-191). What it lacks: any GnssStatus lock UI, any elapsedRealtimeNanos age math, any callbackFlow wrapper.
+
+Corrections, verified in code: NO pack speaks to Atlas blocker B2 — the book assumes one pack directory everywhere; the tile cache reads filesDir/offline_packs (AppServices.kt:91) while the map repository lists getExternalFilesDir("mbtiles") (AndroidOfflineMapRepository.kt:40). B2 needs the audit's G2 decision (canonical pack directory), not this book. Pack 7 names Meshtastic and says NOTHING about licensing — Atlas issue #16 (Meshtastic licensing) is the distribution blocker; the wiring does not clear it. Internal inconsistency: accuracy threshold is 25f in Pack 1 but 20f in Pack 2's filter default, decoder row 2, and Prompt 1 — pick one per app. CameraX current stable is 1.7.0 (Nov 18, 2026), the book pins no version for anything. mil.nga:mgrs is real (latest 2.1.3, Apr 3, 2024); org.shredzone.commons:commons-suncalc is real (latest 3.11, Jun 11, 2024).
+
+Decisions for Glenn: D1 canonical pack directory (B2 — audit's G2 decision, restated); D5 MGRS/UTM + SunCalc adoption (cheapest new capability in the book).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/android-sensors-gnss-camerax-master-handbook-notes.md` (1,328 lines) on Phoenix's side.
