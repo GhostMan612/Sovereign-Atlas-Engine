@@ -25,7 +25,6 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
-import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -34,7 +33,6 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterDemSource
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
-import org.maplibre.android.style.sources.VectorSource
 
 const val BASE_SOURCE_ID = "atlas-base"
 const val BASE_LAYER_ID = "atlas-base-layer"
@@ -76,13 +74,22 @@ const val BLANK_STYLE_TERRAIN = """
 """
 
 fun buildMbtilesStyleJson(context: Context, absolutePath: String): String {
-    return buildMbtilesStyleJson(context, absolutePath, null)
+    return buildMbtilesStyleJson(context, absolutePath, null, emptyList())
 }
 
 fun buildMbtilesStyleJson(
     context: Context,
     absolutePath: String,
     demTileUrl: String?,
+): String {
+    return buildMbtilesStyleJson(context, absolutePath, demTileUrl, emptyList())
+}
+
+fun buildMbtilesStyleJson(
+    context: Context,
+    absolutePath: String,
+    demTileUrl: String?,
+    vectorLayerIds: List<String>,
 ): String {
     val template = context.assets.open("offline_style.json").bufferedReader().use { it.readText() }
     var json = template.replace("___FILE_URI___", "mbtiles://file://$absolutePath")
@@ -97,17 +104,78 @@ fun buildMbtilesStyleJson(
                 "    },\n" +
                 "    \"atlas-offline\": {",
         )
+        // The hillshade layer sits directly above the background, below the
+        // generated vector layers. It is anchored on the vector-layers
+        // placeholder (still present at this point) rather than on a
+        // hardcoded vector layer id, so it survives layers being generated
+        // from metadata instead of named in the template.
         json = json.replace(
-            "\"id\": \"water\",",
-            "\"id\": \"hillshade-layer\",\n" +
+            "}___VECTOR_LAYERS___",
+            "},\n" +
+                "    {\n" +
+                "      \"id\": \"hillshade-layer\",\n" +
                 "      \"type\": \"hillshade\",\n" +
                 "      \"source\": \"dem-source\"\n" +
-                "    },\n" +
-                "    {\n" +
-                "      \"id\": \"water\",",
+                "    }___VECTOR_LAYERS___",
         )
     }
+    json = json.replace("___VECTOR_LAYERS___", buildVectorLayersJson(vectorLayerIds))
     return json
+}
+
+/**
+ * Generates the style's vector layers from a pack's `vector_layers`
+ * metadata (audit B5/C10).
+ *
+ * The template used to hardcode `water` / `roads` source-layers, so any
+ * pack whose layers were not literally named that way rendered an empty
+ * dark background with no error. The layers are now generated here, one
+ * fill + line layer per declared id, with the same paint and the same
+ * `historical-fill-` / `historical-line-` layer ids that
+ * `ensureVectorBaseTemplate` used to install at runtime — the tap
+ * interrogation in `AtlasMap` queries those ids. `atlas-offline` is the
+ * pack's only vector source; the second `atlas-base` source that used to
+ * fetch the same file over loopback HTTP is gone.
+ *
+ * Returns "" when the pack declares no layers, which leaves the template
+ * with just its background layer (valid JSON, no dangling comma).
+ */
+fun buildVectorLayersJson(vectorLayerIds: List<String>): String {
+    if (vectorLayerIds.isEmpty()) return ""
+    return vectorLayerIds.joinToString(separator = ",\n    ", prefix = ",\n    ") { layerId ->
+        val escaped = escapeJsonString(layerId)
+        "{\n" +
+            "      \"id\": \"${AtlasLayerIds.HISTORICAL_FILL_PREFIX}$escaped\",\n" +
+            "      \"type\": \"fill\",\n" +
+            "      \"source\": \"atlas-offline\",\n" +
+            "      \"source-layer\": \"$escaped\",\n" +
+            "      \"paint\": { \"fill-color\": \"#4A90E2\", \"fill-opacity\": 0.4 }\n" +
+            "    },\n" +
+            "    {\n" +
+            "      \"id\": \"${AtlasLayerIds.HISTORICAL_LINE_PREFIX}$escaped\",\n" +
+            "      \"type\": \"line\",\n" +
+            "      \"source\": \"atlas-offline\",\n" +
+            "      \"source-layer\": \"$escaped\",\n" +
+            "      \"paint\": { \"line-color\": \"#003366\", \"line-width\": 1.5 }\n" +
+            "    }"
+    }
+}
+
+private fun escapeJsonString(value: String): String {
+    val out = StringBuilder(value.length)
+    for (ch in value) {
+        when (ch) {
+            '"' -> out.append("\\\"")
+            '\\' -> out.append("\\\\")
+            '\n' -> out.append("\\n")
+            '\r' -> out.append("\\r")
+            '\t' -> out.append("\\t")
+            '\b' -> out.append("\\b")
+            '\u000C' -> out.append("\\f")
+            else -> if (ch < ' ') out.append("\\u%04x".format(ch.code)) else out.append(ch)
+        }
+    }
+    return out.toString()
 }
 
 fun applyCameraIntent(map: MapLibreMap, intent: AtlasCameraState) {
@@ -328,57 +396,6 @@ fun removeBaseLayer(style: Style) {
         ) {
             style.removeLayer(id)
         }
-    }
-}
-
-fun ensureVectorBaseTemplate(
-    style: Style,
-    template: String,
-    minZoom: Int,
-    maxZoom: Int,
-    vectorLayerIds: List<String>,
-) {
-    removeBaseLayer(style)
-    val tileSet = TileSet("2.2.0", template)
-    tileSet.minZoom = minZoom.toFloat()
-    tileSet.maxZoom = maxZoom.toFloat()
-    style.addSource(VectorSource(BASE_SOURCE_ID, tileSet))
-    val anchor = if (style.getLayer(AtlasLayerIds.MGRS_LINE_LAYER) != null) {
-        AtlasLayerIds.MGRS_LINE_LAYER
-    } else if (style.getLayer(AtlasLayerIds.WAYPOINTS_LAYER) != null) {
-        AtlasLayerIds.WAYPOINTS_LAYER
-    } else {
-        null
-    }
-    for (internalLayerId in vectorLayerIds) {
-        val fillLayerId = AtlasLayerIds.HISTORICAL_FILL_PREFIX + internalLayerId
-        if (style.getLayer(fillLayerId) == null) {
-            val fillLayer = FillLayer(fillLayerId, BASE_SOURCE_ID)
-                .withSourceLayer(internalLayerId)
-                .withProperties(
-                    PropertyFactory.fillColor("#4A90E2"),
-                    PropertyFactory.fillOpacity(0.4f),
-                )
-            addBelowAnchor(style, fillLayer, anchor)
-        }
-        val lineLayerId = AtlasLayerIds.HISTORICAL_LINE_PREFIX + internalLayerId
-        if (style.getLayer(lineLayerId) == null) {
-            val lineLayer = LineLayer(lineLayerId, BASE_SOURCE_ID)
-                .withSourceLayer(internalLayerId)
-                .withProperties(
-                    PropertyFactory.lineColor("#003366"),
-                    PropertyFactory.lineWidth(1.5f),
-                )
-            addBelowAnchor(style, lineLayer, anchor)
-        }
-    }
-}
-
-private fun addBelowAnchor(style: Style, layer: Layer, anchor: String?) {
-    if (anchor == null) {
-        style.addLayer(layer)
-    } else {
-        style.addLayerBelow(layer, anchor)
     }
 }
 
