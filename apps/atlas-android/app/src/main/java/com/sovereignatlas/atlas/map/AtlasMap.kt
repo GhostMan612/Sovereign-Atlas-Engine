@@ -941,6 +941,7 @@ fun AtlasMapScreen(
                     buildMbtilesStyleJson(
                         context,
                         offline.absolutePath,
+                        demTileUrl = null,
                         vectorLayerIds = offline.vectorLayerIds,
                     )
                 } ?: if (services.tiles.demAvailable()) BLANK_STYLE_TERRAIN else BLANK_STYLE
