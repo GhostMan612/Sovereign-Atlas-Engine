@@ -276,7 +276,6 @@ final class PackTileServerTest {
     }
 
     @Test
-    @Test
     fun mbtilesNegativeYIs404WithoutStoreCall() {
         // P30/B11: "-1.png" used to parse to -1 and reach the store; the y
         // reference was the one coordinate never validated.
