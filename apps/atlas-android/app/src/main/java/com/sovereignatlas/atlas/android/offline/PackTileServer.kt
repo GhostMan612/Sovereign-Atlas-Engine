@@ -33,6 +33,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 val MBTILES_TILE_EXTENSIONS = listOf(".png", ".pbf")
 
@@ -76,6 +78,9 @@ data class PackTileServerLimits(
  * - `200 OK`: valid tile within quota and `maxTileBytes`.
  * - `400 Bad Request`: malformed request syntax, invalid header, unexpected request body, or premature EOF.
  * - `404 Not Found`: unknown route, traversal/unsafe pack ID, missing tile, or exhausted quota (compatible with MapLibre).
+ *   A quota-exhaustion 404 carries an `X-Atlas-Quota-Exhausted: true` header
+ *   and flips [quotaExhausted], so it is distinguishable from a missing tile
+ *   even though the status line is the same (B9).
  * - `405 Method Not Allowed`: non-`GET` HTTP method.
  * - `408 Request Timeout`: per-read idle timeout or request header deadline exceeded.
  * - `413 Content Too Large`: tile exceeds `maxTileBytes`.
@@ -90,12 +95,19 @@ class PackTileServer(
     private val demQuota: Int = DEM_SESSION_TILES,
     private val globalCap: Int = GLOBAL_TILE_HARD_CAP,
     private val limits: PackTileServerLimits = PackTileServerLimits(),
+    /**
+     * Invoked once per exhaustion transition (not once per refused tile) so
+     * the composition root can log it distinctly. Defaults to a no-op so JVM
+     * unit tests never touch `android.util.Log`, which is a stub there.
+     */
+    private val onQuotaExhausted: (TileBucket) -> Unit = {},
 ) : LocalTileServer {
     private val lifecycleLock = Any()
     private val quotaLock = Any()
     private val running = AtomicBoolean(false)
     private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
     private val workerSeq = AtomicInteger(0)
+    private val quotaExhaustedState = MutableStateFlow(false)
 
     @Volatile
     private var socket: ServerSocket? = null
@@ -121,6 +133,40 @@ class PackTileServer(
     override fun basemapHits(): Long = synchronized(quotaLock) { baseHits }
 
     override fun demHits(): Long = synchronized(quotaLock) { demHits }
+
+    override val quotaExhausted: StateFlow<Boolean> = quotaExhaustedState
+
+    override fun resetQuota() {
+        synchronized(quotaLock) {
+            baseHits = 0L
+            demHits = 0L
+            quotaExhaustedState.value = false
+        }
+    }
+
+    /**
+     * Marks the quota exhausted exactly once per [resetQuota] cycle: flips the
+     * flow the UI watches and fires the logging callback. Called from the
+     * quota-failure paths only, never for a genuinely missing tile.
+     */
+    private fun markQuotaExhausted(bucket: TileBucket) {
+        val firstTransition = synchronized(quotaLock) {
+            if (!quotaExhaustedState.value) {
+                quotaExhaustedState.value = true
+                true
+            } else {
+                false
+            }
+        }
+        if (firstTransition) {
+            onQuotaExhausted(bucket)
+        }
+    }
+
+    /** A quota-exhaustion 404: same status MapLibre expects, plus a header that names the cause. */
+    private fun writeQuotaExhausted(output: OutputStream) {
+        writeStatus(output, "HTTP/1.1 404 Not Found", "X-Atlas-Quota-Exhausted: true\r\n")
+    }
 
     internal fun activeConnectionCount(): Int = activeClients.size
 
@@ -153,6 +199,12 @@ class PackTileServer(
             socket = server
             workerPool = pool
             running.set(true)
+            // A fresh bind is a map re-activation (B9): a restarted server
+            // serves a fresh quota instead of inheriting the previous run's
+            // consumed counters. The idempotent early return above does not
+            // reset — resetting a live server mid-session would silently
+            // un-exhaust it under MapLibre.
+            resetQuota()
             acceptThread = thread(isDaemon = true, name = "atlas-tiles") {
                 acceptLoop(server, pool)
             }
@@ -264,8 +316,13 @@ class PackTileServer(
                 }
                 val path = parsed.target
                 val route = routeFor(path)
-                if (route == null || !hasQuota(route.bucket)) {
+                if (route == null) {
                     writeStatus(output, "HTTP/1.1 404 Not Found")
+                    return
+                }
+                if (!hasQuota(route.bucket)) {
+                    markQuotaExhausted(route.bucket)
+                    writeQuotaExhausted(output)
                     return
                 }
 
@@ -533,7 +590,8 @@ class PackTileServer(
             return
         }
         if (!tryReserveQuota(bucket)) {
-            writeStatus(output, "HTTP/1.1 404 Not Found")
+            markQuotaExhausted(bucket)
+            writeQuotaExhausted(output)
             return
         }
         var committed = false

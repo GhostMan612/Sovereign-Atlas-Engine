@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas
 
 import android.content.Context
+import android.util.Log
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.sovereignatlas.atlas.android.AndroidImageDecoder
 import com.sovereignatlas.atlas.android.comms.AtakBroadcaster
@@ -83,6 +84,16 @@ class AppServices(private val context: Context) {
     // socket implementation to android/ without touching a single caller.
     val tiles: LocalTileServer = PackTileServer(
         packsDir = { File(appContext.filesDir, PACK_JOURNAL_DIR) },
+        // B9: quota exhaustion used to be silent — the basemap went blank
+        // with nothing but 404s. Log it distinctly, twice: into the offline
+        // event log (surfaced in the Offline dialog) and into logcat.
+        onQuotaExhausted = { bucket ->
+            offline.log("tile quota exhausted: $bucket")
+            Log.w(
+                "PackTileServer",
+                "Tile quota exhausted ($bucket); basemap serves 404 until the quota resets on style reload",
+            )
+        },
     ).also { server ->
         // Single root, on purpose: MbtilesCache's containment guard is what stops a
         // pack name from walking out of the journal. Historical Sanborn packs live in

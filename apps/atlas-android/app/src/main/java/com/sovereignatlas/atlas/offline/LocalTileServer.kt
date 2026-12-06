@@ -5,6 +5,8 @@
 
 package com.sovereignatlas.atlas.offline
 
+import kotlinx.coroutines.flow.StateFlow
+
 /**
  * The pure contract for serving local tiles to MapLibre over loopback HTTP.
  *
@@ -63,6 +65,25 @@ interface LocalTileServer {
     fun basemapHits(): Long
 
     fun demHits(): Long
+
+    /**
+     * True once any session tile quota has been exhausted (B9): the basemap
+     * quota, the DEM quota, or the global hard cap. The wire status stays
+     * 404 for MapLibre compatibility, so this is the signal that tells the
+     * UI — and a debugger — that the blank basemap is quota exhaustion and
+     * not a missing or corrupt pack. False again after [resetQuota].
+     */
+    val quotaExhausted: StateFlow<Boolean>
+
+    /**
+     * Zeroes the session tile counters and clears [quotaExhausted].
+     *
+     * The quotas are per map activation, not per app session: call this when
+     * the style reloads / the map re-activates so a fresh style gets a fresh
+     * quota instead of inheriting whatever the previous style consumed.
+     * The caps themselves do not change.
+     */
+    fun resetQuota()
 
     /**
      * DEM source, installed when a DEM map is activated and cleared on teardown.
