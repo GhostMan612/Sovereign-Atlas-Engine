@@ -12,6 +12,8 @@ import android.animation.ObjectAnimator
 import android.content.pm.PackageManager
 import android.hardware.GeomagneticField
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.activity.ComponentActivity
@@ -37,6 +39,13 @@ import com.sovereignatlas.atlas.track.TrackRecorder
 import com.sovereignatlas.atlas.ui.theme.AtlasTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.maplibre.android.MapLibre
+
+/**
+ * P2 (C1/C6): last-resort splash timeout (MainActivity's splashTimeout
+ * runnable). Longer than the map-side 30s style-load watchdog so the map
+ * path reports first when it can.
+ */
+private const val SPLASH_TIMEOUT_MS = 45_000L
 
 final class MainActivity : ComponentActivity() {
     private val appServices get() = (application as AtlasApplication).services
@@ -66,9 +75,20 @@ final class MainActivity : ComponentActivity() {
     }
 
     // No ViewModel in this host: splash hold is a plain activity-owned flag.
-    // Flipped once the MapLibre style is loaded; offline restore is
-    // synchronous in onCreate so packs are initialized by then.
+    // Flipped once the MapLibre style is loaded (or has definitively failed
+    // to load — see the P2 failure path in AtlasMapScreen) or by the splash
+    // timeout below, whichever comes first; offline restore is synchronous
+    // in onCreate so packs are initialized by then.
     private val mapReady = MutableStateFlow(false)
+
+    // P2 (C1/C6): last-resort splash timeout. The map side releases the
+    // splash on first style load, on style-load failure, and on its own 30s
+    // watchdog; this backstop (longer than the map watchdog) covers the case
+    // where the map composable never starts at all (getMapAsync never
+    // fires), so the splash can never hang forever. Firing late is harmless:
+    // mapReady is already true.
+    private val splashTimeoutHandler = Handler(Looper.getMainLooper())
+    private val splashTimeoutRunnable = Runnable { mapReady.value = true }
 
     private val services by lazy {
         AtlasServices(
@@ -170,6 +190,7 @@ final class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         splashScreen.setKeepOnScreenCondition { !mapReady.value }
+        splashTimeoutHandler.postDelayed(splashTimeoutRunnable, SPLASH_TIMEOUT_MS)
         splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
             val splashView = splashScreenViewProvider.view
             val reduced = appServices.settingsRepository.reducedMotion.value
@@ -247,6 +268,7 @@ final class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        splashTimeoutHandler.removeCallbacks(splashTimeoutRunnable)
         recorder.dispose()
         locationService.dispose()
         headingService.dispose()
