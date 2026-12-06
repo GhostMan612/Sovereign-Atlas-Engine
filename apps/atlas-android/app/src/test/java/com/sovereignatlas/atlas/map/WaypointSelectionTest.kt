@@ -31,4 +31,17 @@ final class WaypointSelectionTest {
         selection.selectWaypoint("wp-2")
         assertEquals("wp-2", selection.selectedWaypointId.value)
     }
+
+    @Test
+    fun saverRoundTripsSelectedId() {
+        val selection = WaypointSelection().also { it.selectWaypoint("wp-1") }
+        val saved = WaypointSelectionSaver.save(selection)
+        val restored = WaypointSelectionSaver.restore(saved!!)
+        assertEquals("wp-1", restored?.selectedWaypointId?.value)
+    }
+
+    @Test
+    fun saverNullStaysNull() {
+        assertNull(WaypointSelectionSaver.save(WaypointSelection()))
+    }
 }
