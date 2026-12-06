@@ -74,6 +74,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sovereignatlas.atlas.ui.chat.GeoChatScreen
 import com.sovereignatlas.atlas.ui.chat.GeoChatViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -232,6 +233,13 @@ data class CameraState(
     val isIdle: Boolean,
     val tilt: Double = 0.0,
 )
+
+/**
+ * P2 (C6): a style load that neither succeeds nor fails within this long is
+ * treated as failed — the loading overlay is cleared, the error is bannered,
+ * and the splash is released instead of hanging forever.
+ */
+private const val STYLE_LOAD_TIMEOUT_MS = 30_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -399,6 +407,32 @@ fun AtlasMapScreen(
     val mapLoading = remember { mutableStateOf(true) }
     val mapLoadingLabel = remember { mutableStateOf<String?>(null) }
     val activityBannerLabel = remember { mutableStateOf<String?>(null) }
+    // P2 (C1/C6): the single exit for a style load that never completes.
+    // Clears the loading overlay, surfaces the error in the activity banner,
+    // and releases the splash via onFirstStyle — the splash is held until the
+    // map is ready OR has definitively failed, never forever. Gated on
+    // mapLoading so a failure reported after a successful load is logged only.
+    val onMapLoadFailed: (String) -> Unit = { errorMessage ->
+        Log.e("AtlasMap", "Map failed to load: $errorMessage")
+        if (mapLoading.value) {
+            mapLoading.value = false
+            mapLoadingLabel.value = null
+            activityBannerLabel.value = "MAP FAILED TO LOAD: $errorMessage"
+            onFirstStyle()
+        }
+    }
+    // P2 (C6): watchdog for a style load that neither succeeds nor fails —
+    // neither callback fires, so without this mapLoading stays true and the
+    // splash stays up. Covers the initial load and every MBTiles swap: any
+    // transition of mapLoading to true restarts the timer, and a successful
+    // load cancels it by flipping mapLoading false.
+    LaunchedEffect(mapLoading.value) {
+        if (!mapLoading.value) return@LaunchedEffect
+        delay(STYLE_LOAD_TIMEOUT_MS)
+        if (mapLoading.value) {
+            onMapLoadFailed("Style load timed out after ${STYLE_LOAD_TIMEOUT_MS / 1000}s")
+        }
+    }
     val showGisLayers = remember { mutableStateOf(false) }
     val selectedGisFeature = remember { mutableStateOf<Pair<GisFeature, String>?>(null) }
     val gisDatasets by services.gisRepository.datasets.collectAsStateWithLifecycle()
@@ -519,6 +553,11 @@ fun AtlasMapScreen(
         styleRef.value = style
         mapLoading.value = false
         mapLoadingLabel.value = null
+        // P2 (C6): a successful load clears a stale failure banner — e.g.
+        // the watchdog fired on a slow start and the style then arrived.
+        if (activityBannerLabel.value?.startsWith("MAP FAILED TO LOAD") == true) {
+            activityBannerLabel.value = null
+        }
         onFirstStyle()
         cameraState.value = CameraState(
             center = map.cameraPosition.target ?: LatLng(0.0, 0.0),
@@ -626,6 +665,15 @@ fun AtlasMapScreen(
     val waypointSelection = remember { WaypointSelection() }
     val mapView = remember {
         MapView(context).apply {
+            // P2 (C1/C6): previously no failure listener existed anywhere, so
+            // a style that failed to load left mapLoading true and the splash
+            // up forever. The MapView-level listener covers every setStyle
+            // (initial load and MBTiles swaps); onMapLoadFailed gates on
+            // mapLoading so a failure after a successful load is logged, not
+            // bannered.
+            addOnDidFailLoadingMapListener { errorMessage ->
+                onMapLoadFailed(errorMessage)
+            }
             getMapAsync { map ->
                 mapRef.value = map
                 map.uiSettings.apply {
@@ -940,9 +988,19 @@ fun AtlasMapScreen(
                     if (showGraticule.value) pushGraticule(map, sink)
                     refreshHistoricalAssets(map)
                 }
+                // P2 (C1): the terrain style must carry its atlas-dem source
+                // inline; if the loopback DEM tile URL is unavailable the
+                // server is not up, so fall back to the plain blank style
+                // rather than emitting a dangling source.
                 val initialJson = services.maps.activeMap.value?.let { offline ->
                     buildMbtilesStyleJson(context, offline.absolutePath)
-                } ?: if (services.tiles.demAvailable()) BLANK_STYLE_TERRAIN else BLANK_STYLE
+                } ?: if (services.tiles.demAvailable()) {
+                    services.tiles.demTileUrl()?.let { demUrl ->
+                        blankStyleTerrainJson(demUrl)
+                    } ?: BLANK_STYLE
+                } else {
+                    BLANK_STYLE
+                }
                 map.setStyle(Style.Builder().fromJson(initialJson)) { style ->
                     onStyleLoaded(
                         style,

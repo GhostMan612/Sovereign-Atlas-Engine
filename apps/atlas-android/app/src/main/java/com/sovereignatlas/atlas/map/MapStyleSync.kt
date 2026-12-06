@@ -60,10 +60,30 @@ const val BLANK_STYLE = """
 }
 """
 
+/**
+ * Blank style used when a DEM directory exists and no offline map is active.
+ *
+ * P2 (audit C1): the `terrain` entry names the `atlas-dem` source, so the
+ * source must be declared inline here. It used to be `"sources": {}` with
+ * the source added later by [ensureDemSource] inside `onStyleLoaded` — which
+ * never runs if the style fails to load, leaving a dangling terrain
+ * reference and, with no failure listener, a hung splash. The tile URL is
+ * the loopback DEM URL from the local tile server and is only known at
+ * runtime, so the template carries a `___DEM_TILE_URL___` placeholder (same
+ * shape as `___FILE_URI___` in [buildMbtilesStyleJson]) and must be rendered
+ * through [blankStyleTerrainJson], never passed to `setStyle` raw.
+ */
 const val BLANK_STYLE_TERRAIN = """
 {
   "version": 8,
-  "sources": {},
+  "sources": {
+    "atlas-dem": {
+      "type": "raster-dem",
+      "encoding": "mapbox",
+      "tiles": ["___DEM_TILE_URL___"],
+      "tileSize": 256
+    }
+  },
   "terrain": { "source": "atlas-dem", "exaggeration": 1.0 },
   "layers": [
     {
@@ -74,6 +94,10 @@ const val BLANK_STYLE_TERRAIN = """
   ]
 }
 """
+
+/** Renders [BLANK_STYLE_TERRAIN] with the live DEM tile URL. */
+fun blankStyleTerrainJson(demTileUrl: String): String =
+    BLANK_STYLE_TERRAIN.replace("___DEM_TILE_URL___", demTileUrl)
 
 fun buildMbtilesStyleJson(context: Context, absolutePath: String): String {
     return buildMbtilesStyleJson(context, absolutePath, null)
@@ -461,9 +485,14 @@ fun syncMbtilesPackLayers(style: Style, services: AtlasServices, activePacks: Se
 }
 
 fun ensureDemSource(style: Style, demUrl: String) {
-    if (style.getSource(DEM_SOURCE_ID) != null) {
-        style.removeSource(DEM_SOURCE_ID)
-    }
+    // P2 (C1): add-if-absent only. The blank terrain style now declares
+    // atlas-dem inline, so tearing it down here and re-adding it would
+    // remove a source the style's terrain entry still references — a
+    // removal the engine may refuse — for no gain: the loopback DEM URL is
+    // stable within a session, so an existing source already points at the
+    // right tiles. A genuinely different URL needs an explicit
+    // removeDemSource + ensureDemSource pair, not a silent re-add.
+    if (style.getSource(DEM_SOURCE_ID) != null) return
     val tileSet = TileSet("2.2.0", demUrl)
     tileSet.minZoom = 0f
     tileSet.maxZoom = 15f
