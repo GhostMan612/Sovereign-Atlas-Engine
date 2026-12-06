@@ -108,6 +108,205 @@ class GeoJsonParserTest {
     }
 
     @Test
+    fun multiPointExpandsToOneFeaturePerPoint() {
+        // A6: a MultiPoint of 50 survey pins used to render as 1 pin.
+        val coords = (0 until 50).joinToString(",") { i ->
+            "[${-105.0 - i * 0.001},40.0]"
+        }
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "survey",
+          "properties": { "name": "Survey pins" },
+          "geometry": { "type": "MultiPoint", "coordinates": [$coords] }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(50, dataset.features.size)
+        assertEquals(50, dataset.featureCount)
+        assertFalse(dataset.truncated)
+        dataset.features.forEachIndexed { i, feature ->
+            assertEquals("survey-$i", feature.id)
+            assertTrue(feature.geometry is RenderGeometry.Point)
+            val pt = feature.geometry as RenderGeometry.Point
+            assertEquals(-105.0 - i * 0.001, pt.coordinates.longitude, 1e-9)
+            assertEquals(40.0, pt.coordinates.latitude, 1e-9)
+            assertEquals(RenderProperty.Text("Survey pins"), feature.properties["name"])
+        }
+    }
+
+    @Test
+    fun bareMultiPointGeometryAtRootExpandsToo() {
+        val geojson = """
+        {
+          "type": "MultiPoint",
+          "coordinates": [[-105.0, 40.0], [-104.0, 40.0], [-103.0, 40.0]]
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(3, dataset.features.size)
+        assertEquals("feature-0-0", dataset.features[0].id)
+        assertEquals("feature-0-2", dataset.features[2].id)
+        assertTrue(dataset.features.all { it.geometry is RenderGeometry.Point })
+    }
+
+    @Test
+    fun multiLineStringExpandsToOneFeaturePerLine() {
+        // A6: only the first line used to survive.
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "routes",
+          "geometry": {
+            "type": "MultiLineString",
+            "coordinates": [
+              [[-105.0, 40.0], [-104.0, 40.0]],
+              [[-105.0, 41.0], [-104.0, 41.0], [-103.0, 41.0]],
+              [[-105.0, 42.0], [-104.0, 42.0]]
+            ]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(3, dataset.features.size)
+        assertEquals("routes-0", dataset.features[0].id)
+        assertEquals("routes-1", dataset.features[1].id)
+        assertEquals("routes-2", dataset.features[2].id)
+        assertTrue(dataset.features.all { it.geometry is RenderGeometry.LineString })
+        assertEquals(2, (dataset.features[0].geometry as RenderGeometry.LineString).coordinates.size)
+        assertEquals(3, (dataset.features[1].geometry as RenderGeometry.LineString).coordinates.size)
+        assertEquals(2, (dataset.features[2].geometry as RenderGeometry.LineString).coordinates.size)
+    }
+
+    @Test
+    fun geometryCollectionFeaturesSurvive() {
+        // A6: a GeometryCollection used to drop the whole feature.
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "gc-1",
+          "properties": { "name": "Mixed" },
+          "geometry": {
+            "type": "GeometryCollection",
+            "geometries": [
+              { "type": "Point", "coordinates": [-105.0, 40.0] },
+              { "type": "LineString", "coordinates": [[-105.0, 40.0], [-104.0, 40.0]] },
+              {
+                "type": "Polygon",
+                "coordinates": [[[-105.0, 40.0], [-104.0, 40.0], [-104.0, 41.0], [-105.0, 40.0]]]
+              },
+              {
+                "type": "GeometryCollection",
+                "geometries": [
+                  { "type": "Point", "coordinates": [-103.0, 40.0] }
+                ]
+              }
+            ]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(4, dataset.features.size)
+        assertEquals("gc-1-0", dataset.features[0].id)
+        assertEquals("gc-1-3", dataset.features[3].id)
+        assertTrue(dataset.features[0].geometry is RenderGeometry.Point)
+        assertTrue(dataset.features[1].geometry is RenderGeometry.LineString)
+        assertTrue(dataset.features[2].geometry is RenderGeometry.Polygon)
+        assertTrue(dataset.features[3].geometry is RenderGeometry.Point)
+        // The nested member keeps the parent feature's properties.
+        assertEquals(
+            RenderProperty.Text("Mixed"),
+            dataset.features[3].properties["name"],
+        )
+    }
+
+    @Test
+    fun nestedPropertyValuesArePreservedAsJsonText() {
+        // A6: nested objects/arrays used to be dropped from properties.
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "nested-1",
+          "properties": {
+            "name": "Station",
+            "meta": { "a": 1, "b": [1, 2] },
+            "tags": ["alpha", "beta"]
+          },
+          "geometry": { "type": "Point", "coordinates": [-105.0, 40.0] }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        val props = dataset.features[0].properties
+        assertEquals(RenderProperty.Text("Station"), props["name"])
+        assertEquals(RenderProperty.Text("""{"a":1,"b":[1,2]}"""), props["meta"])
+        assertEquals(RenderProperty.Text("""["alpha","beta"]"""), props["tags"])
+    }
+
+    @Test
+    fun singleHugeLineStringIsCappedAndFlagged() {
+        // A7: one 1,000,000-point LineString used to pass the vertex budget
+        // wholesale. It now keeps the first MAX_VERTICES points and flags
+        // the rest as skipped instead of swallowing the file whole.
+        val coords = (0 until 1_000_000).joinToString(",") { i ->
+            "[${-105.0 + i * 0.0000001},40.0]"
+        }
+        val geojson = """{"type":"Feature","id":"huge","geometry":{"type":"LineString","coordinates":[$coords]},"properties":{}}"""
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.featureCount)
+        val line = dataset.features[0].geometry as RenderGeometry.LineString
+        assertEquals(GeoJsonParser.MAX_VERTICES, line.coordinates.size)
+        assertEquals(-105.0, line.coordinates.first().longitude, 1e-9)
+        assertTrue(dataset.truncated)
+        assertEquals(1_000_000 - GeoJsonParser.MAX_VERTICES, dataset.skippedVertices)
+        assertEquals(0, dataset.skippedPlacemarks)
+    }
+
+    @Test
+    fun vertexCapAcrossFeaturesDropsLaterFeaturesWithCounts() {
+        // A7: 101 LineStrings of 1,000 vertices each = 101,000 vertices.
+        // The first 100 fill the budget exactly; the 101st is parsed and
+        // then dropped at the cap, so it counts once toward
+        // skippedPlacemarks with its 1,000 vertices in skippedVertices.
+        val featuresJson = (0 until 101).joinToString(",") { p ->
+            val coords = (0 until 1000).joinToString(",") { i ->
+                "[${-105.0 - p * 0.001 - i * 0.000001},40.0]"
+            }
+            """{"type":"Feature","id":"line-$p","geometry":{"type":"LineString","coordinates":[$coords]},"properties":{}}"""
+        }
+        val geojson = """{"type":"FeatureCollection","features":[$featuresJson]}"""
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(100, dataset.featureCount)
+        assertEquals(GeoJsonParser.MAX_VERTICES, dataset.features.sumOf { it.geometry.allCoordinates().size })
+        assertTrue(dataset.truncated)
+        assertEquals(1, dataset.skippedPlacemarks)
+        assertEquals(1000, dataset.skippedVertices)
+    }
+
+    @Test
+    fun multiPointPastVertexCapTruncatesAndFlags() {
+        // A6 + A7: a MultiPoint past the cap keeps the first MAX_VERTICES
+        // points as features and flags the one point it could not keep.
+        val coords = (0..GeoJsonParser.MAX_VERTICES).joinToString(",") { i ->
+            "[${-105.0 + i * 0.0000001},40.0]"
+        }
+        val geojson = """{"type":"Feature","id":"pins","geometry":{"type":"MultiPoint","coordinates":[$coords]},"properties":{}}"""
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(GeoJsonParser.MAX_VERTICES, dataset.featureCount)
+        assertTrue(dataset.truncated)
+        assertEquals(1, dataset.skippedVertices)
+        assertEquals(0, dataset.skippedPlacemarks)
+    }
+
+    @Test
     fun dropsInvalidCoordinates() {
         val invalidJson = """
         {

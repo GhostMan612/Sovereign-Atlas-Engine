@@ -63,7 +63,7 @@ data class GisDataset(
     val isVisible: Boolean = true,
     val sourcePathOrUri: String? = null,
     val timestampEpochMs: Long = System.currentTimeMillis(),
-    // A5: truncation signal. The vertex cap is a DoS guard; when it (or the
+    // A5/A7: truncation signal. The vertex cap is a DoS guard; when it (or the
     // oversized-placemark guard) drops input, the import must say so instead
     // of reporting the partial count as complete. skippedVertices /
     // skippedPlacemarks count only placemarks/vertices the parser actually
