@@ -152,12 +152,12 @@ android {
         def releaseDerivedTypes = android.buildTypes
             .findAll { buildType -> !buildType.debuggable }
             .collect { buildType -> buildType.name.toLowerCase() }
-        def isReleaseDerived = taskGraph.allTasks.any { task ->
+        def isRelease = taskGraph.allTasks.any { task ->
             def lowerName = task.name.toLowerCase()
             releaseDerivedTypes.any { type -> lowerName.contains(type) }
         }
 
-        if (isReleaseDerived && !hasReleaseSigning) {
+        if (isRelease && !hasReleaseSigning) {
             throw new GradleException(
                 "FAIL-CLOSED: Release signing credentials missing. Halting before packaging."
             )

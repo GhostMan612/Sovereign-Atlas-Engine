@@ -47,7 +47,7 @@ class ReleaseSigningGuardTest {
         assertTrue(candidate!!.contains("initWith release"))
         assertTrue(candidate.contains("signingConfig null"))
         assertTrue(candidate.contains("matchingFallbacks = ['release']"))
-        assertTrue(content.contains("if (isReleaseDerived && !hasReleaseSigning)"))
+        assertTrue(content.contains("if (isRelease && !hasReleaseSigning)"))
         assertTrue(content.contains("signingConfig signingConfigs.release"))
     }
 
