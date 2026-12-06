@@ -5,6 +5,7 @@
 
 package com.sovereignatlas.atlas.geo.gis
 
+import com.sovereignatlas.atlas.core.LngLat
 import com.sovereignatlas.atlas.geo.render.RenderGeometry
 import com.sovereignatlas.atlas.geo.render.RenderProperty
 import org.junit.Assert.assertEquals
@@ -442,5 +443,147 @@ class GeoJsonParserTest {
         assertTrue(dataset.truncated)
         assertEquals(1, dataset.skippedPlacemarks)
         assertEquals(1000, dataset.skippedVertices)
+    }
+
+    // A8: winding is normalized to RFC 7946 and degenerate holes are
+    // dropped individually — the clockwise exterior comes back
+    // counterclockwise, the counterclockwise hole comes back clockwise, and
+    // the 2-point hole vanishes while the polygon survives.
+    @Test
+    fun polygonRingsNormalizedAndDegenerateHolesDropped() {
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "poly-1",
+          "properties": {},
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [-105.0, 40.0],
+                [-105.0, 41.0],
+                [-104.0, 41.0],
+                [-104.0, 40.0],
+                [-105.0, 40.0]
+              ],
+              [
+                [-102.8, 40.2],
+                [-102.2, 40.2],
+                [-102.2, 40.8],
+                [-102.8, 40.8],
+                [-102.8, 40.2]
+              ],
+              [
+                [-102.8, 40.2],
+                [-102.2, 40.2]
+              ]
+            ]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        val poly = dataset.features.first().geometry as RenderGeometry.Polygon
+        assertEquals(2, poly.coordinates.size)
+        assertEquals(
+            listOf(
+                LngLat(-105.0, 40.0),
+                LngLat(-104.0, 40.0),
+                LngLat(-104.0, 41.0),
+                LngLat(-105.0, 41.0),
+                LngLat(-105.0, 40.0),
+            ),
+            poly.coordinates[0],
+        )
+        assertEquals(
+            listOf(
+                LngLat(-102.8, 40.2),
+                LngLat(-102.8, 40.8),
+                LngLat(-102.2, 40.8),
+                LngLat(-102.2, 40.2),
+                LngLat(-102.8, 40.2),
+            ),
+            poly.coordinates[1],
+        )
+    }
+
+    // A8: a polygon whose exterior ring encloses no area is dropped whole.
+    @Test
+    fun polygonWithDegenerateExteriorRingIsDropped() {
+        val geojson = """
+        {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "id": "bad-poly",
+              "properties": {},
+              "geometry": {
+                "type": "Polygon",
+                "coordinates": [
+                  [
+                    [-105.0, 40.0],
+                    [-104.0, 40.0]
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "Feature",
+              "id": "good-point",
+              "properties": {},
+              "geometry": {
+                "type": "Point",
+                "coordinates": [-105.0, 40.0]
+              }
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        assertEquals("good-point", dataset.features[0].id)
+    }
+
+    // A8: in a MultiPolygon, a polygon with a degenerate exterior drops
+    // while its valid sibling survives.
+    @Test
+    fun multiPolygonDropsPolygonWithDegenerateExterior() {
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "multi-1",
+          "properties": {},
+          "geometry": {
+            "type": "MultiPolygon",
+            "coordinates": [
+              [
+                [
+                  [-105.0, 40.0],
+                  [-104.0, 40.0]
+                ]
+              ],
+              [
+                [
+                  [-103.0, 40.0],
+                  [-102.0, 40.0],
+                  [-102.0, 41.0],
+                  [-103.0, 41.0],
+                  [-103.0, 40.0]
+                ]
+              ]
+            ]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        val multi = dataset.features.first().geometry as RenderGeometry.MultiPolygon
+        assertEquals(1, multi.coordinates.size)
+        assertEquals(1, multi.coordinates[0].size)
+        assertEquals(5, multi.coordinates[0][0].size)
     }
 }

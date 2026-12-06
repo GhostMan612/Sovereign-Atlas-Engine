@@ -278,15 +278,29 @@ object GeoJsonParser {
         return ringPts
     }
 
-    /** All rings of one polygon (exterior first, then holes), budget-capped. */
+    /**
+     * One polygon's ring array, validated and wound per RFC 7946 (A8).
+     *
+     * @return the surviving rings (exterior first); empty when no valid
+     * exterior ring survives — a polygon without an exterior is nothing.
+     * Degenerate holes are dropped individually; a degenerate exterior
+     * drops the whole polygon.
+     */
     private fun parsePolygonRings(coords: JsonElement?, budget: VertexBudget): List<List<LngLat>> {
         val ringsArr = coords as? JsonArray ?: return emptyList()
         val rings = ArrayList<List<LngLat>>(ringsArr.size)
+        var firstRing = true
         for (ringElem in ringsArr) {
             val ringArr = ringElem as? JsonArray ?: continue
             val ringPts = parseRing(ringArr, budget)
-            if (ringPts.isNotEmpty()) {
-                rings.add(ringPts)
+            if (firstRing) {
+                firstRing = false
+                val exterior = PolygonRingRules.normalizeRing(ringPts, exterior = true)
+                    ?: return emptyList()
+                rings.add(exterior)
+            } else {
+                val hole = PolygonRingRules.normalizeRing(ringPts, exterior = false)
+                if (hole != null) rings.add(hole)
             }
         }
         return rings
