@@ -8,6 +8,7 @@ package com.sovereignatlas.atlas.android.offline
 import com.sovereignatlas.atlas.offline.BASEMAP_SESSION_TILES
 import com.sovereignatlas.atlas.offline.MbtilesTile
 import com.sovereignatlas.atlas.offline.MbtilesTileSource
+import com.sovereignatlas.atlas.offline.TileBucket
 import com.sovereignatlas.atlas.offline.xyzToTmsY
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,6 +21,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -282,6 +284,102 @@ final class PackTileServerTest {
             val (second, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/1.png")
             assertEquals(404, second)
             assertEquals(1L, server.basemapHits())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun quotaExhaustionSignalsDistinctlyAndResetsOnResetQuota() {
+        val exhaustedBuckets = mutableListOf<TileBucket>()
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") }
+        val server = PackTileServer(
+            packsDir = { seededDir() },
+            basemapQuota = 1,
+            onQuotaExhausted = { bucket -> exhaustedBuckets += bucket },
+        )
+        server.mbtilesStore = fake
+        val port = server.start()
+        try {
+            assertFalse(server.quotaExhausted.value)
+            val (first, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/2.png")
+            assertEquals(200, first)
+            assertFalse(server.quotaExhausted.value)
+
+            // Second tile: quota exhausted. The status stays 404 for
+            // MapLibre, but the response carries the distinguishing header,
+            // the flow flips, and the logging callback fires exactly once.
+            val exhaustedResp = sendRawRequest(
+                port,
+                "GET /region.mbtiles/2/1/1.png HTTP/1.1\r\n\r\n",
+            )
+            val exhaustedLines = exhaustedResp.lines()
+            assertEquals("HTTP/1.1 404 Not Found", exhaustedLines.firstOrNull())
+            assertTrue(exhaustedLines.any { it == "X-Atlas-Quota-Exhausted: true" })
+            assertTrue(server.quotaExhausted.value)
+            assertEquals(listOf(TileBucket.BASEMAP), exhaustedBuckets)
+
+            // Further refused tiles do not re-fire the signal.
+            val (again, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/1.png")
+            assertEquals(404, again)
+            assertEquals(listOf(TileBucket.BASEMAP), exhaustedBuckets)
+
+            // Reset (the style-reload path): counters zero, signal clears,
+            // and tiles serve again under the fresh quota.
+            server.resetQuota()
+            assertFalse(server.quotaExhausted.value)
+            assertEquals(0L, server.basemapHits())
+            val (afterReset, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/2.png")
+            assertEquals(200, afterReset)
+            assertEquals(1L, server.basemapHits())
+            awaitZeroResources(server)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun missingTile404CarriesNoQuotaHeader() {
+        val exhaustedBuckets = mutableListOf<TileBucket>()
+        val fake = FakeMbtiles { _, _, _, _ -> null }
+        val server = PackTileServer(
+            packsDir = { seededDir() },
+            onQuotaExhausted = { bucket -> exhaustedBuckets += bucket },
+        )
+        server.mbtilesStore = fake
+        val port = server.start()
+        try {
+            val resp = sendRawRequest(port, "GET /region.mbtiles/2/1/2.png HTTP/1.1\r\n\r\n")
+            val lines = resp.lines()
+            assertEquals("HTTP/1.1 404 Not Found", lines.firstOrNull())
+            assertTrue(lines.none { it.startsWith("X-Atlas-Quota-Exhausted") })
+            assertFalse(server.quotaExhausted.value)
+            assertTrue(exhaustedBuckets.isEmpty())
+            awaitZeroResources(server)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun restartResetsQuota() {
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") }
+        val server = PackTileServer(packsDir = { seededDir() }, basemapQuota = 1)
+        server.mbtilesStore = fake
+        val port = server.start()
+        try {
+            assertEquals(200, get("http://127.0.0.1:$port/region.mbtiles/2/1/2.png").first)
+            assertEquals(404, get("http://127.0.0.1:$port/region.mbtiles/2/1/1.png").first)
+            assertTrue(server.quotaExhausted.value)
+        } finally {
+            server.stop()
+        }
+        val restartedPort = server.start()
+        try {
+            assertFalse(server.quotaExhausted.value)
+            assertEquals(0L, server.basemapHits())
+            assertEquals(200, get("http://127.0.0.1:$restartedPort/region.mbtiles/2/1/2.png").first)
+            awaitZeroResources(server)
         } finally {
             server.stop()
         }
