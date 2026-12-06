@@ -30,7 +30,9 @@ object KmlStreamingParser {
     private const val READ_CHUNK_SIZE = 8192
     private const val MAX_PLACEMARK_CHARS = 2_000_000
     private const val MAX_GEOMETRY_NESTING = 16
-    private const val MAX_PARTIAL_TAG_CHARS = 8192
+
+    /** Whitespace around a comma inside a coordinate tuple (A18). */
+    private val commaWhitespace = Regex("\\s*,\\s*")
 
     fun parse(
         inputStream: InputStream,
@@ -280,7 +282,7 @@ object KmlStreamingParser {
                 continue
             }
             if (text.startsWith("<!", lt)) {
-                val gt = text.indexOf('>', lt + 2)
+                val gt = indexOfTagEnd(text, lt + 2)
                 if (gt == -1) {
                     return Pair(-1, lt)
                 }
@@ -311,8 +313,14 @@ object KmlStreamingParser {
             buffer.setLength(0)
             return
         }
-        if (text.indexOf('>', lastLt) == -1) {
-            if (text.length - lastLt <= MAX_PARTIAL_TAG_CHARS) {
+        // A `>` inside a quoted attribute value does not end the tag (A16),
+        // so a raw indexOf('>') must not decide whether the tag is complete.
+        if (indexOfTagEnd(text, lastLt + 1) == -1) {
+            // Unterminated partial tag. A9: it may be far longer than one
+            // read chunk — an id alone can exceed 16 KB — so the retention
+            // bound is the placemark cap, not the chunk size. A tag longer
+            // than that cannot belong to a placemark within the cap anyway.
+            if (text.length - lastLt <= MAX_PLACEMARK_CHARS) {
                 if (lastLt > 0) {
                     buffer.delete(0, lastLt)
                 }
@@ -361,7 +369,7 @@ object KmlStreamingParser {
                 continue
             }
             if (text.startsWith("<!", lt)) {
-                val gt = text.indexOf('>', lt + 2)
+                val gt = indexOfTagEnd(text, lt + 2)
                 index = if (gt == -1) text.length else gt + 1
                 continue
             }
@@ -414,7 +422,7 @@ object KmlStreamingParser {
                 break
             }
         }
-        val gt = text.indexOf('>', index)
+        val gt = indexOfTagEnd(text, index)
         if (gt == -1) return null
         val selfClosing = gt > index && text[gt - 1] == '/'
         if (index == nameStart) {
@@ -423,6 +431,31 @@ object KmlStreamingParser {
         val qualifiedName = text.substring(nameStart, index)
         val localName = qualifiedName.substringAfter(':')
         return Triple(localName, gt + 1, selfClosing)
+    }
+
+    /**
+     * Index of the `>` that ends the tag whose name (or `<`) ends at
+     * [fromIndex], skipping `>`s inside single- or double-quoted attribute
+     * values (A16). A `>` inside quotes is data, not a terminator:
+     * `<Placemark id="a>b">` ends at the second `>`, not the first.
+     * Returns -1 when the tag has no terminator yet (split across read
+     * chunks, or truncated input).
+     */
+    private fun indexOfTagEnd(text: String, fromIndex: Int): Int {
+        var index = fromIndex
+        var quote = '\u0000'
+        while (index < text.length) {
+            val ch = text[index]
+            if (quote != '\u0000') {
+                if (ch == quote) quote = '\u0000'
+            } else if (ch == '"' || ch == '\'') {
+                quote = ch
+            } else if (ch == '>') {
+                return index
+            }
+            index += 1
+        }
+        return -1
     }
 
     private fun extractElement(
@@ -590,7 +623,7 @@ object KmlStreamingParser {
     }
 
     private fun attributeValue(text: String, elementStart: Int, attributeName: String): String? {
-        val gt = text.indexOf('>', elementStart)
+        val gt = indexOfTagEnd(text, elementStart)
         if (gt == -1) return null
         val openingTag = text.substring(elementStart, gt)
         var searchFrom = 0
@@ -647,8 +680,16 @@ object KmlStreamingParser {
         var index = 0
         while (index < block.length && used < budget) {
             val next = findNextGeometry(block, index) ?: break
-            val element = extractElement(block, next.second, next.first) ?: break
-            when (next.second) {
+            val element = extractElement(block, next.third, next.first)
+            if (element == null) {
+                // A17: a malformed geometry element drops only itself, not
+                // the placemark's remaining geometries. Advance past its
+                // opening tag so the next geometry is still found.
+                index = next.second
+                if (index <= next.first) break
+                continue
+            }
+            when (next.third) {
                 "MultiGeometry" -> {
                     val innerText = if (element.selfClosing) "" else block.substring(element.contentStart, element.closingStart)
                     val inner = parseGeometries(innerText, budget - used, depth + 1)
@@ -672,9 +713,10 @@ object KmlStreamingParser {
                     if (parsed.polygon != null) {
                         geometries.add(ParsedGeometry(parsed.polygon, null))
                         used += parsed.polygon.allCoordinates().size
-                    } else {
-                        skippedVertices += parsed.skippedVertices
                     }
+                    // A17+P15: a surviving polygon can still carry dropped
+                    // inner-ring vertices (skippedVertices on success).
+                    skippedVertices += parsed.skippedVertices
                 }
                 "LineString" -> {
                     val result = extractCoordinates(block.substring(element.start, element.end), budget - used)
@@ -716,20 +758,29 @@ object KmlStreamingParser {
         return ParsedGeometries(geometries, skippedVertices)
     }
 
-    private fun findNextGeometry(block: String, fromIndex: Int): Pair<Int, String>? {
+    /**
+     * The next geometry opening tag at or after [fromIndex].
+     *
+     * @return (tag start, tag end, local name), or null when there is none.
+     * The tag end is returned so a malformed element can be skipped past
+     * its opening tag (A17) instead of aborting the placemark.
+     */
+    private fun findNextGeometry(block: String, fromIndex: Int): Triple<Int, Int, String>? {
         var index = fromIndex
         while (true) {
             val tag = nextTag(block, index) ?: return null
             if (!tag.isClosing && (tag.localName == "Point" || tag.localName == "LineString" || tag.localName == "Polygon" || tag.localName == "MultiGeometry")) {
-                return tag.start to tag.localName
+                return Triple(tag.start, tag.end, tag.localName)
             }
             index = tag.end
         }
     }
 
-    // A polygon dropped whole because a ring exceeded the remaining budget,
-    // with the vertices observed in the rings parsed before the drop (A5).
-    // On success skippedVertices is 0.
+    // A polygon dropped whole when its exterior ring is truncated or
+    // degenerate (A5/A8), with the vertices it observed counted as skipped.
+    // On failure skippedVertices counts every vertex the polygon observed.
+    // On success it counts vertices dropped from degenerate or truncated
+    // inner rings (A17 leniency + P15 signal); 0 when every ring survived.
     private class ParsedPolygon(
         val polygon: RenderGeometry.Polygon?,
         val skippedVertices: Int = 0,
@@ -743,30 +794,47 @@ object KmlStreamingParser {
             if (outerResult.truncated || outerResult.points.isEmpty()) {
                 return ParsedPolygon(null, outerResult.points.size + outerResult.droppedVertices)
             }
+            // A8: an exterior ring that encloses no area is not a polygon.
+            val outerRing = PolygonRingRules.normalizeRing(outerResult.points, exterior = true)
+                ?: return ParsedPolygon(null, outerResult.points.size + outerResult.droppedVertices)
             val rings = ArrayList<List<LngLat>>()
-            rings.add(ensureClosed(outerResult.points))
+            rings.add(outerRing)
             var used = outerResult.points.size
-            var parsedVertices = outerResult.points.size + outerResult.droppedVertices
+            // Vertices observed in inner rings that were dropped (truncated
+            // or degenerate, A17); reported on the success return so P15's
+            // truncation signal still fires for a surviving polygon.
+            var skipped = 0
             var searchFrom = outerElement.end
             while (true) {
                 val innerElement = extractElement(elementText, "innerBoundaryIs", searchFrom) ?: break
                 val innerResult = extractCoordinates(elementText.substring(innerElement.start, innerElement.end), budget - used)
-                parsedVertices += innerResult.points.size + innerResult.droppedVertices
-                if (innerResult.truncated) return ParsedPolygon(null, parsedVertices)
-                if (innerResult.points.isNotEmpty()) {
-                    rings.add(ensureClosed(innerResult.points))
-                    used += innerResult.points.size
+                if (!innerResult.truncated) {
+                    // A17: a truncated or degenerate inner ring drops only
+                    // that ring, not the valid outer ring around it.
+                    // Dropped vertices are counted in `skipped` so P15's
+                    // truncation signal still fires (see the success return).
+                    val innerRing = PolygonRingRules.normalizeRing(innerResult.points, exterior = false)
+                    if (innerRing != null) {
+                        rings.add(innerRing)
+                        used += innerResult.points.size
+                    } else {
+                        skipped += innerResult.points.size
+                    }
+                } else {
+                    skipped += innerResult.points.size + innerResult.droppedVertices
                 }
                 searchFrom = innerElement.end
                 if (searchFrom >= elementText.length) break
             }
-            return ParsedPolygon(RenderGeometry.Polygon(rings))
+            return ParsedPolygon(RenderGeometry.Polygon(rings), skipped)
         }
         val result = extractCoordinates(elementText, budget)
         if (result.truncated || result.points.isEmpty()) {
             return ParsedPolygon(null, result.points.size + result.droppedVertices)
         }
-        return ParsedPolygon(RenderGeometry.Polygon(listOf(ensureClosed(result.points))))
+        val ring = PolygonRingRules.normalizeRing(result.points, exterior = true)
+            ?: return ParsedPolygon(null, result.points.size + result.droppedVertices)
+        return ParsedPolygon(RenderGeometry.Polygon(listOf(ring)))
     }
 
     private class CoordinatesResult(
@@ -781,7 +849,12 @@ object KmlStreamingParser {
     private fun extractCoordinates(text: String, maxPoints: Int): CoordinatesResult {
         val raw = elementText(text, "coordinates") ?: return CoordinatesResult(emptyList(), emptyList(), false)
         if (raw.isEmpty() || maxPoints <= 0) return CoordinatesResult(emptyList(), emptyList(), false)
-        val tokens = raw.split("\\s+".toRegex())
+        // A18: a space after a comma is legal leniency, not a tuple break —
+        // collapse whitespace around commas first, so "-105.2500, 40.1250,
+        // 1850" is one tuple instead of three fragments that each fail to
+        // parse. Well-formed input (no spaces around commas) is unchanged.
+        val normalized = commaWhitespace.replace(raw, ",")
+        val tokens = normalized.split("\\s+".toRegex())
         val points = ArrayList<LngLat>(minOf(tokens.size, maxPoints))
         val altitudes = ArrayList<Double?>(minOf(tokens.size, maxPoints))
         var truncated = false
@@ -810,16 +883,5 @@ object KmlStreamingParser {
             }
         }
         return CoordinatesResult(points, altitudes, truncated, droppedVertices)
-    }
-
-    private fun ensureClosed(ring: List<LngLat>): List<LngLat> {
-        if (ring.isEmpty()) return ring
-        val first = ring.first()
-        val last = ring.last()
-        return if (first.latitude != last.latitude || first.longitude != last.longitude) {
-            ring + first
-        } else {
-            ring
-        }
     }
 }
