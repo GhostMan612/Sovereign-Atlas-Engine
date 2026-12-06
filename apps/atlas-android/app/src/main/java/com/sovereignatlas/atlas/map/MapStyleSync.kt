@@ -396,7 +396,14 @@ fun syncHistoricalBlueprintLayers(
         blueprint.maxZoom?.let { tileSet.maxZoom = it }
         blueprint.minZoom?.let { tileSet.minZoom = it }
         style.addSource(RasterSource(historicalRasterSourceId(blueprint.id), tileSet))
-        style.addLayer(RasterLayer(layerId, historicalRasterSourceId(blueprint.id)))
+        // C11: a blueprint raster sits below the navigational overlays (lowest:
+        // WAYPOINTS_LAYER), never on top of them. Plain addLayer only — see
+        // insertLayerBelowAnchor for why addLayerBelow is not used.
+        insertLayerBelowAnchor(
+            style,
+            RasterLayer(layerId, historicalRasterSourceId(blueprint.id)),
+            AtlasLayerIds.WAYPOINTS_LAYER,
+        )
     }
 
     for (layer in style.layers) {
@@ -407,6 +414,39 @@ fun syncHistoricalBlueprintLayers(
         val target = if (shouldShow) Property.VISIBLE else Property.NONE
         if (current == target) continue
         layer.setProperties(PropertyFactory.visibility(target))
+    }
+}
+
+/**
+ * Inserts [layer] immediately below [anchorId] using only plain [Style.addLayer].
+ *
+ * C11 needs a layer below the lowest navigational overlay (WAYPOINTS_LAYER).
+ * C5 rules out the direct call: `addLayerBelow` has produced layers that exist
+ * in `style.layers` but never paint, while plain `addLayer` is the form
+ * verified to paint on device. Plain `addLayer` only appends, so the insert
+ * re-stacks: the layers at and above the anchor are removed and re-added in
+ * their original order around the new layer. Layer objects keep their paint
+ * and layout properties across remove/add; sources and images are untouched.
+ * Falls back to a plain top-of-stack add when the anchor is absent (overlays
+ * not installed yet — they install above the new layer afterwards).
+ *
+ * Device check still owed: confirm the re-added overlays paint and the new
+ * layer sits below them. Needs a live Style, so it is not JVM-testable.
+ */
+private fun insertLayerBelowAnchor(style: Style, layer: Layer, anchorId: String) {
+    val layers = style.layers
+    val anchorIndex = layers.indexOfFirst { it.id == anchorId }
+    if (anchorIndex < 0) {
+        style.addLayer(layer)
+        return
+    }
+    val above = layers.subList(anchorIndex, layers.size).toList()
+    for (existing in above) {
+        style.removeLayer(existing.id)
+    }
+    style.addLayer(layer)
+    for (existing in above) {
+        style.addLayer(existing)
     }
 }
 
@@ -526,6 +566,47 @@ fun isCartoProvider(providerId: String): Boolean {
     return providerId == "carto-positron" || providerId == "carto-dark-matter"
 }
 
+/**
+ * Fill opacity derived from the alpha channel of an 8-digit `#AARRGGBB` hex
+ * (A19). The default style (`"#2039C5F3"`) and the palette (`"#33"` + 6-digit
+ * hex) both carry their opacity in the hex, never as a property — so a future
+ * 6-digit fill hex would silently become fully opaque. A 6-digit hex, or
+ * anything unparseable, derives to fully opaque, which is the current visual
+ * behaviour for those inputs.
+ */
+fun gisFillOpacity(fillColorHex: String): Float {
+    val hex = fillColorHex.removePrefix("#")
+    if (hex.length != 8) return 1.0f
+    val alpha = hex.substring(0, 2).toIntOrNull(16) ?: return 1.0f
+    return (alpha / 255f).coerceIn(0.0f, 1.0f)
+}
+
+/**
+ * The 6-digit RGB half of a fill hex (A19). An 8-digit `#AARRGGBB` hex loses
+ * its alpha so [gisFillOpacity] can carry it as an explicit `fillOpacity`
+ * property instead — the alpha is then applied exactly once, and the pixels
+ * are unchanged. Anything else passes through untouched.
+ */
+fun gisFillColorRgb(fillColorHex: String): String {
+    val hex = fillColorHex.removePrefix("#")
+    if (hex.length != 8) return fillColorHex
+    if (hex.substring(0, 2).toIntOrNull(16) == null) return fillColorHex
+    return "#" + hex.substring(2)
+}
+
+/**
+ * User-GIS layer ids grouped by type across datasets (A19): every fill, then
+ * every line, then every circle. The order this returns is the order
+ * [syncUserGisLayers] installs layers in, so a later-imported dataset's fill
+ * can never paint above an earlier dataset's circle markers.
+ */
+fun orderedUserGisLayerIds(datasetIds: List<String>): List<String> {
+    val fills = datasetIds.map { "${AtlasLayerIds.USER_GIS_FILL_PREFIX}$it" }
+    val lines = datasetIds.map { "${AtlasLayerIds.USER_GIS_LINE_PREFIX}$it" }
+    val circles = datasetIds.map { "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}$it" }
+    return fills + lines + circles
+}
+
 fun syncUserGisLayers(style: Style, datasets: List<GisDataset>) {
     val activeIds = datasets.map { it.id }.toSet()
     val existingSourceIds = style.sources
@@ -547,60 +628,70 @@ fun syncUserGisLayers(style: Style, datasets: List<GisDataset>) {
 
     for (dataset in datasets) {
         val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}${dataset.id}"
-        val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}"
-        val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}"
-        val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}"
-
         if (style.getSource(sourceId) == null) {
             style.addSource(GeoJsonSource(sourceId))
         }
+    }
 
+    // A19: plain addLayer only appends, so the fill/line/circle grouping is
+    // fixed by creation order. Whenever any layer is missing (new dataset,
+    // fresh style) the whole GIS stack is rebuilt in grouped order; a rebuild
+    // only ever runs on a layer-set change, so a style-slider drag — which
+    // re-runs this sync on every tick — updates properties in place and never
+    // churns the stack.
+    val needsRebuild = datasets.any { dataset ->
+        style.getLayer("${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}") == null ||
+            style.getLayer("${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}") == null ||
+            style.getLayer("${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}") == null
+    }
+    if (needsRebuild) {
+        for (dataset in datasets) {
+            val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}"
+            val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}"
+            val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}"
+            if (style.getLayer(fillId) != null) style.removeLayer(fillId)
+            if (style.getLayer(lineId) != null) style.removeLayer(lineId)
+            if (style.getLayer(circleId) != null) style.removeLayer(circleId)
+        }
+        val layersById = datasets.flatMap { dataset ->
+            val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}${dataset.id}"
+            listOf(
+                "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}" to
+                    FillLayer("${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}", sourceId),
+                "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}" to
+                    LineLayer("${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}", sourceId),
+                "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}" to
+                    CircleLayer("${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}", sourceId),
+            )
+        }.toMap()
+        for (layerId in orderedUserGisLayerIds(datasets.map { it.id })) {
+            style.addLayer(layersById.getValue(layerId))
+        }
+    }
+
+    for (dataset in datasets) {
+        val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}"
+        val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}"
+        val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}"
         val visibility = if (dataset.isVisible) Property.VISIBLE else Property.NONE
 
-        if (style.getLayer(fillId) == null) {
-            val fillLayer = FillLayer(fillId, sourceId)
-            fillLayer.setProperties(
-                PropertyFactory.fillColor(Color.parseColor(dataset.style.fillColorHex)),
-                PropertyFactory.visibility(visibility),
-            )
-            style.addLayer(fillLayer)
-        } else {
-            style.getLayer(fillId)?.setProperties(
-                PropertyFactory.fillColor(Color.parseColor(dataset.style.fillColorHex)),
-                PropertyFactory.visibility(visibility),
-            )
-        }
-
-        if (style.getLayer(lineId) == null) {
-            val lineLayer = LineLayer(lineId, sourceId)
-            lineLayer.setProperties(
-                PropertyFactory.lineColor(Color.parseColor(dataset.style.strokeColorHex)),
-                PropertyFactory.lineWidth(dataset.style.strokeWidthDp),
-                PropertyFactory.visibility(visibility),
-            )
-            style.addLayer(lineLayer)
-        } else {
-            style.getLayer(lineId)?.setProperties(
-                PropertyFactory.lineColor(Color.parseColor(dataset.style.strokeColorHex)),
-                PropertyFactory.lineWidth(dataset.style.strokeWidthDp),
-                PropertyFactory.visibility(visibility),
-            )
-        }
-
-        if (style.getLayer(circleId) == null) {
-            val circleLayer = CircleLayer(circleId, sourceId)
-            circleLayer.setProperties(
-                PropertyFactory.circleColor(Color.parseColor(dataset.style.pointColorHex)),
-                PropertyFactory.circleRadius(dataset.style.pointRadiusDp),
-                PropertyFactory.visibility(visibility),
-            )
-            style.addLayer(circleLayer)
-        } else {
-            style.getLayer(circleId)?.setProperties(
-                PropertyFactory.circleColor(Color.parseColor(dataset.style.pointColorHex)),
-                PropertyFactory.circleRadius(dataset.style.pointRadiusDp),
-                PropertyFactory.visibility(visibility),
-            )
-        }
+        // A19: fill opacity is an explicit property now, derived from the
+        // alpha the old 8-digit hex carried, with the color stripped to RGB
+        // so the alpha applies exactly once — same pixels as before.
+        style.getLayer(fillId)?.setProperties(
+            PropertyFactory.fillColor(Color.parseColor(gisFillColorRgb(dataset.style.fillColorHex))),
+            PropertyFactory.fillOpacity(gisFillOpacity(dataset.style.fillColorHex)),
+            PropertyFactory.visibility(visibility),
+        )
+        style.getLayer(lineId)?.setProperties(
+            PropertyFactory.lineColor(Color.parseColor(dataset.style.strokeColorHex)),
+            PropertyFactory.lineWidth(dataset.style.strokeWidthDp),
+            PropertyFactory.visibility(visibility),
+        )
+        style.getLayer(circleId)?.setProperties(
+            PropertyFactory.circleColor(Color.parseColor(dataset.style.pointColorHex)),
+            PropertyFactory.circleRadius(dataset.style.pointRadiusDp),
+            PropertyFactory.visibility(visibility),
+        )
     }
 }
