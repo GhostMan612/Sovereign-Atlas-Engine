@@ -214,7 +214,13 @@ final class PackTileServerTest {
 
     @Test
     fun vectorPbfRequestIsServed() {
-        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(7, 7, 7), "application/x-protobuf") }
+        // A format=pbf blob is already gzip-compressed per the MBTiles spec, so
+        // the server must advertise Content-Encoding: gzip and serve the stored
+        // bytes verbatim — never re-gzip them (audit B1/C7). The body itself is
+        // asserted byte-for-byte in pbfBytesAreServedVerbatimNotReGzipped, via a
+        // raw socket: HttpURLConnection may transparently gunzip the body.
+        val stored = byteArrayOf(0x1f, 0x8b.toByte(), 0x08, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(stored, "application/x-protobuf") }
         val server = mbtilesServer(fake)
         val port = server.start()
         try {
@@ -224,11 +230,70 @@ final class PackTileServerTest {
                 connection.readTimeout = 5000
                 assertEquals(200, connection.responseCode)
                 assertEquals("application/x-protobuf", connection.contentType)
-                assertTrue(connection.inputStream.use { it.readBytes() }.contentEquals(byteArrayOf(7, 7, 7)))
+                assertEquals("gzip", connection.getHeaderField("Content-Encoding"))
             } finally {
                 connection.disconnect()
             }
             assertEquals(listOf("region.mbtiles/2/1/2"), fake.seen)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun pbfBytesAreServedVerbatimNotReGzipped() {
+        // Negative test: the served body must be byte-identical to the stored
+        // blob. Re-gzipping would change the bytes (and the Content-Length).
+        // Read over a raw socket so no client-side gunzip can mask a change.
+        val stored = byteArrayOf(0x1f, 0x8b.toByte(), 0x08, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05)
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(stored, "application/x-protobuf") }
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 5000
+                socket.getOutputStream().write(
+                    "GET /region.mbtiles/2/1/2.pbf HTTP/1.1\r\n\r\n".toByteArray(Charsets.US_ASCII),
+                )
+                socket.getOutputStream().flush()
+                val raw = socket.getInputStream().readBytes()
+                val separator = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
+                var headerEnd = -1
+                for (i in 0..raw.size - separator.size) {
+                    if (raw.copyOfRange(i, i + separator.size).contentEquals(separator)) {
+                        headerEnd = i
+                        break
+                    }
+                }
+                assertTrue(headerEnd >= 0)
+                val headers = raw.copyOfRange(0, headerEnd).toString(Charsets.US_ASCII)
+                assertTrue(headers.contains("Content-Encoding: gzip"))
+                assertTrue(headers.contains("Content-Length: ${stored.size}"))
+                val body = raw.copyOfRange(headerEnd + separator.size, raw.size)
+                assertTrue(body.contentEquals(stored))
+            }
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun pngTilesHaveNoContentEncoding() {
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(9, 8, 7), "image/png") }
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val connection = URL("http://127.0.0.1:$port/region.mbtiles/2/1/2.png").openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                assertEquals(200, connection.responseCode)
+                assertEquals("image/png", connection.contentType)
+                assertNull(connection.getHeaderField("Content-Encoding"))
+                assertTrue(connection.inputStream.use { it.readBytes() }.contentEquals(byteArrayOf(9, 8, 7)))
+            } finally {
+                connection.disconnect()
+            }
         } finally {
             server.stop()
         }

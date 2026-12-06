@@ -558,7 +558,16 @@ class PackTileServer(
     }
 
     private fun writeTile(output: OutputStream, bytes: ByteArray, mime: String) {
-        val head = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\n" +
+        // Per the MBTiles spec a format=pbf blob is already gzip-compressed, so the
+        // stored bytes are served verbatim — never re-gzipped. MapLibre over
+        // loopback HTTP needs the header to know the bytes are gzip; without it
+        // it tries to parse gzip bytes as raw protobuf (audit B1/C7).
+        val encodingHeader = if (mime == "application/x-protobuf") {
+            "Content-Encoding: gzip\r\n"
+        } else {
+            ""
+        }
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\n$encodingHeader" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         output.write(head.toByteArray(Charsets.US_ASCII))
         output.write(bytes)
