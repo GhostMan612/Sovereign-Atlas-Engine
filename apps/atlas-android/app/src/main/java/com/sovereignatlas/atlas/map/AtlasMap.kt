@@ -449,9 +449,26 @@ fun AtlasMapScreen(
                     val dataset = result.dataset
                     if (dataset != null) {
                         services.gisRepository.addDataset(dataset)
+                        activityBannerLabel.value = null
+                    } else {
+                        // A12: a failed import previously looked like success —
+                        // the "IMPORTING..." banner was cleared in `finally` and
+                        // nothing else was shown. Surface the importer's error
+                        // in the activity banner (plus a toast, matching the
+                        // marker-send failure below) so the failure is visible
+                        // instead of silent. The next import attempt replaces
+                        // the banner with "IMPORTING...".
+                        val message = result.errorMessage ?: "GIS import failed"
+                        activityBannerLabel.value = message
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
-                } finally {
-                    activityBannerLabel.value = null
+                } catch (e: Exception) {
+                    // importFromUri already converts import failures to a
+                    // GisImportResult, so this only guards the repository
+                    // write / launcher plumbing around it.
+                    val message = "GIS import failed: ${e.message ?: "unknown error"}"
+                    activityBannerLabel.value = message
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             }
         }

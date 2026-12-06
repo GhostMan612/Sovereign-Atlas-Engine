@@ -63,6 +63,11 @@ object KmlStreamingParser {
     ): GisDataset {
         val features = ArrayList<GisFeature>()
         var vertexCount = 0
+        // A4: a <NetworkLink>-only file has no Placemarks, so without this it
+        // parsed as a successful 0-feature dataset. Record the sighting and
+        // fail at the end of the parse when nothing else was produced. The
+        // href is deliberately not resolved (out of scope); the error says so.
+        var sawNetworkLink = false
         val buffer = StringBuilder()
         val chunk = CharArray(READ_CHUNK_SIZE)
         var endOfInput = false
@@ -92,6 +97,16 @@ object KmlStreamingParser {
                 } else {
                     buffer.append(chunkText)
                 }
+            }
+            // Scan before the placemark extraction / discard below: a
+            // NetworkLink element before the first Placemark would otherwise
+            // be dropped from the buffer unseen. findOpeningTag skips
+            // comments/CDATA and strips namespace prefixes, so this matches
+            // exactly the tags the parser itself would recognise; a tag split
+            // across read chunks is kept whole by discardBeforePlacemarkStart
+            // and found on the next pass.
+            if (!sawNetworkLink && findOpeningTag(buffer.toString(), "NetworkLink", 0) != null) {
+                sawNetworkLink = true
             }
             while (vertexCount < MAX_VERTICES) {
                 val extraction = extractNextPlacemarkBlock(buffer, endOfInput)
@@ -127,6 +142,17 @@ object KmlStreamingParser {
             if (!endOfInput) {
                 discardBeforePlacemarkStart(buffer)
             }
+        }
+        if (features.isEmpty() && sawNetworkLink) {
+            // A4: the file carried only a linked feed and no importable
+            // geometry. Returning an empty dataset would look like success;
+            // fail explicitly instead. A file that also has Placemarks still
+            // imports those and ignores the link (same as other unsupported
+            // constructs, e.g. styles), so only the empty case throws.
+            throw IllegalStateException(
+                "KML contains a <NetworkLink> (linked feed), which is not supported: " +
+                    "NetworkLink feeds are not resolved. Import the linked KML file directly instead.",
+            )
         }
         return GisDataset(
             id = datasetId,

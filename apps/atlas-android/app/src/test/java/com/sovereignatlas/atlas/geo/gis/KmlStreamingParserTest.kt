@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class KmlStreamingParserTest {
@@ -603,6 +604,90 @@ class KmlStreamingParserTest {
         assertEquals(1, dataset.features.size)
         assertEquals(
             RenderProperty.Text("Small"),
+            dataset.features.first().properties["name"],
+        )
+    }
+
+    // P14 (A4): a NetworkLink-only file used to import as a silent successful
+    // 0-feature dataset. It must now fail explicitly instead.
+    @Test
+    fun rejectsNetworkLinkOnlyKmlInsteadOfEmptyDataset() {
+        val kml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <kml xmlns="http://www.opengis.net/kml/2.2">
+          <Document>
+            <NetworkLink>
+              <name>Live feed</name>
+              <Link>
+                <href>https://example.invalid/feed.kml</href>
+                <refreshMode>onInterval</refreshMode>
+              </Link>
+            </NetworkLink>
+          </Document>
+        </kml>
+        """.trimIndent()
+
+        try {
+            KmlStreamingParser.parseString(kml)
+            fail("Expected NetworkLink-only KML to be rejected")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("NetworkLink") == true)
+            assertTrue(e.message?.contains("not resolved") == true)
+        }
+    }
+
+    // P14 (A4): the NetworkLink opening tag split across the 8192-char read
+    // chunks must still be detected — the partial tag is retained by
+    // discardBeforePlacemarkStart and completed by the next chunk.
+    @Test
+    fun rejectsNetworkLinkOnlyKmlWhenTagSplitAcrossReadChunks() {
+        val chunkSize = 8192
+        val prefix = "<kml><Document>"
+        // "<NetworkLink" starts 6 chars before the first chunk ends, so the
+        // tag name itself straddles the chunk boundary.
+        val paddingLength = chunkSize - prefix.length - "<Netwo".length
+        val padding = "x".repeat(paddingLength)
+        val kml = prefix + padding +
+            "<NetworkLink><name>Feed</name>" +
+            "<Link><href>https://example.invalid/feed.kml</href></Link>" +
+            "</NetworkLink></Document></kml>"
+        val stream = ByteArrayInputStream(kml.toByteArray(StandardCharsets.UTF_8))
+
+        try {
+            KmlStreamingParser.parse(stream)
+            fail("Expected NetworkLink-only KML to be rejected")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("NetworkLink") == true)
+        }
+    }
+
+    // P14 (A4): only the empty case fails. A file that also carries real
+    // Placemarks still imports those; the link alone is ignored.
+    @Test
+    fun parsesPlacemarksAlongsideNetworkLinkWithoutFailing() {
+        val kml = """
+        <kml>
+          <Document>
+            <Placemark>
+              <name>Base Camp</name>
+              <Point>
+                <coordinates>-105.2500,40.1250</coordinates>
+              </Point>
+            </Placemark>
+            <NetworkLink>
+              <name>Live feed</name>
+              <Link>
+                <href>https://example.invalid/feed.kml</href>
+              </Link>
+            </NetworkLink>
+          </Document>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertEquals(
+            RenderProperty.Text("Base Camp"),
             dataset.features.first().properties["name"],
         )
     }

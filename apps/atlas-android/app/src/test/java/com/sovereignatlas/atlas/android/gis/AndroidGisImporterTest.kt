@@ -657,6 +657,38 @@ class AndroidGisImporterTest {
         assertTrue(truncatedShpStream.closed)
     }
 
+    // P14 (A4): a KMZ whose only .kml document is a NetworkLink feed must
+    // fail with an explicit error, not import as a silent empty dataset.
+    @Test
+    fun importKmz_rejectsNetworkLinkOnlyKmlWithExplicitError() {
+        val networkLinkKml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2">
+              <Document>
+                <NetworkLink>
+                  <name>Live feed</name>
+                  <Link>
+                    <href>https://example.invalid/feed.kml</href>
+                  </Link>
+                </NetworkLink>
+              </Document>
+            </kml>
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+        val zipBytes = buildZip(listOf(TestZipEntry("doc.kml", networkLinkKml)))
+        val stream = TrackingInputStream(ByteArrayInputStream(zipBytes))
+
+        val result = AndroidGisImporter.importKmz(
+            stream = stream,
+            name = "feed.kmz",
+            sourceUri = "content://test/feed.kmz",
+        )
+
+        assertFalse(result.isSuccess)
+        assertNull(result.dataset)
+        assertTrue(result.errorMessage!!.contains("NetworkLink"))
+        assertTrue(stream.closed)
+    }
+
     @Test
     fun importKmz_drainsRemainderAfterMaxVerticesEarlyStopAndEnforcesTimeout() {
         val oversizedAfterVertexCapKml = buildString(600_000) {
