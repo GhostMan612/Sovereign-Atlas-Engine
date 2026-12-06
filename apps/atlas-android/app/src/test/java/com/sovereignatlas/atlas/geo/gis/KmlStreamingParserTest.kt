@@ -10,6 +10,7 @@ import com.sovereignatlas.atlas.geo.render.RenderProperty
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -690,5 +691,53 @@ class KmlStreamingParserTest {
             RenderProperty.Text("Base Camp"),
             dataset.features.first().properties["name"],
         )
+    }
+
+    @Test
+    fun smallImportIsNotMarkedTruncated() {
+        val kml = "<kml><Placemark><name>Small</name>" +
+            "<Point><coordinates>-105.0,40.0</coordinates></Point></Placemark></kml>"
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertFalse(dataset.truncated)
+        assertEquals(0, dataset.skippedVertices)
+        assertEquals(0, dataset.skippedPlacemarks)
+    }
+
+    @Test
+    fun singleLineStringOverVertexCapReportsTruncatedWithCounts() {
+        // A5: one LineString holding MAX_VERTICES + 1 coordinates. The whole
+        // geometry is dropped (it cannot be kept whole within the budget),
+        // so every one of its vertices counts as skipped.
+        val coordinates = (0..KmlStreamingParser.MAX_VERTICES).joinToString(" ") { index ->
+            "${-105.0 + index * 0.00001},40.0"
+        }
+        val kml = "<kml><Placemark><name>Too Long</name>" +
+            "<LineString><coordinates>$coordinates</coordinates></LineString>" +
+            "</Placemark></kml>"
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(0, dataset.featureCount)
+        assertTrue(dataset.truncated)
+        assertEquals(KmlStreamingParser.MAX_VERTICES + 1, dataset.skippedVertices)
+        assertEquals(1, dataset.skippedPlacemarks)
+    }
+
+    @Test
+    fun vertexCapAcrossManyPlacemarksReportsTruncated() {
+        // A5: 101 LineStrings of 1,000 vertices each = 101,000 vertices.
+        // The first 100 fill the budget exactly; the 101st is never read, so
+        // the import is truncated with the cap hit even though the observed
+        // skip counts are zero — the unread tail is uncounted by design.
+        val placemarks = (0 until 101).joinToString("") { p ->
+            val coords = (0 until 1000).joinToString(" ") { i ->
+                "${-105.0 - p * 0.001 - i * 0.000001},40.0"
+            }
+            "<Placemark><name>Trail $p</name>" +
+                "<LineString><coordinates>$coords</coordinates></LineString></Placemark>"
+        }
+        val dataset = KmlStreamingParser.parseString("<kml>$placemarks</kml>")
+        assertEquals(100, dataset.featureCount)
+        assertEquals(KmlStreamingParser.MAX_VERTICES, dataset.features.sumOf { it.geometry.allCoordinates().size })
+        assertTrue(dataset.truncated)
     }
 }
