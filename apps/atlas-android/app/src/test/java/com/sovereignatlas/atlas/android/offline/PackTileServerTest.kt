@@ -54,9 +54,9 @@ private fun get(url: String): Pair<Int, ByteArray> {
 
 private class FakeMbtiles(
     var range: IntRange? = null,
-    val fn: (String, Int, Int, Int) -> MbtilesTile?,
     val formats: Map<String, String> = emptyMap(),
     val vectorIds: Map<String, List<String>> = emptyMap(),
+    val fn: (String, Int, Int, Int) -> MbtilesTile?,
 ) : MbtilesTileSource {
     val seen = mutableListOf<String>()
     var shutdownCalls = 0
