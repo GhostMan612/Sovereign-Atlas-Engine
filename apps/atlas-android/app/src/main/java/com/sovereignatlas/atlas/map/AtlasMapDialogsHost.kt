@@ -312,7 +312,7 @@ fun AtlasLayerManagerSheet(
             )
             if (scannedPacks.isEmpty()) {
                 Text(
-                    "No .mbtiles packs found in the offline packs directory.",
+                    "No .mbtiles packs found in the mbtiles directory.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
