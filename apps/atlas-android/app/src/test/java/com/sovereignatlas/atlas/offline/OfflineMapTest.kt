@@ -50,6 +50,34 @@ final class OfflineMapTest {
     }
 
     @Test
+    fun zoomAndBoundsDefaultToWorldZeroToSixteen() {
+        val map = OfflineMap(
+            name = "region.mbtiles",
+            absolutePath = "/data/region.mbtiles",
+            sizeBytes = 1024L,
+        )
+        assertEquals(0, map.minZoom)
+        assertEquals(16, map.maxZoom)
+        assertEquals(emptyList<Double>(), map.bounds)
+    }
+
+    @Test
+    fun zoomAndBoundsCarryPackMetadata() {
+        val map = OfflineMap(
+            name = "region.mbtiles",
+            absolutePath = "/data/region.mbtiles",
+            sizeBytes = 1024L,
+            format = "png",
+            minZoom = 2,
+            maxZoom = 14,
+            bounds = listOf(-93.5, 44.9, -93.0, 45.2),
+        )
+        assertEquals(2, map.minZoom)
+        assertEquals(14, map.maxZoom)
+        assertEquals(listOf(-93.5, 44.9, -93.0, 45.2), map.bounds)
+    }
+
+    @Test
     fun demKindCarriesTerrainFormat() {
         val map = OfflineMap(
             name = "alps_dem.mbtiles",
