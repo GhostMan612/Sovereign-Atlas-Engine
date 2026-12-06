@@ -55,6 +55,8 @@ private fun get(url: String): Pair<Int, ByteArray> {
 private class FakeMbtiles(
     var range: IntRange? = null,
     val fn: (String, Int, Int, Int) -> MbtilesTile?,
+    val formats: Map<String, String> = emptyMap(),
+    val vectorIds: Map<String, List<String>> = emptyMap(),
 ) : MbtilesTileSource {
     val seen = mutableListOf<String>()
     var shutdownCalls = 0
@@ -63,6 +65,9 @@ private class FakeMbtiles(
         return fn(packName, z, x, y)
     }
     override fun zoomRange(packName: String): IntRange? = range
+    override fun packFormat(packName: String): String? = formats[packName]
+    override fun vectorLayerIds(packName: String): List<String> =
+        vectorIds[packName] ?: emptyList()
     override fun shutdown() {
         shutdownCalls += 1
     }
@@ -419,6 +424,97 @@ final class PackTileServerTest {
         } finally {
             server.stop()
         }
+    }
+
+    @Test
+    fun tileUrlServesPbfTemplateForVectorPack() {
+        // Audit B8: a `format=pbf` pack must be offered as `.pbf`, or
+        // MapLibre hands PBF bytes to a raster decoder and renders blank.
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> null },
+            formats = mapOf("vector.mbtiles" to "pbf"),
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            assertEquals(
+                "http://127.0.0.1:$port/vector.mbtiles/{z}/{x}/{y}.pbf",
+                server.tileUrl("vector.mbtiles"),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun tileUrlFormatCheckIsCaseInsensitive() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> null },
+            formats = mapOf("vector.mbtiles" to "PBF"),
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            assertEquals(
+                "http://127.0.0.1:$port/vector.mbtiles/{z}/{x}/{y}.pbf",
+                server.tileUrl("vector.mbtiles"),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun tileUrlStaysPngForRasterPack() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> null },
+            formats = mapOf("raster.mbtiles" to "png"),
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            assertEquals(
+                "http://127.0.0.1:$port/raster.mbtiles/{z}/{x}/{y}.png",
+                server.tileUrl("raster.mbtiles"),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun tileUrlStaysPngWhenFormatIsUnknown() {
+        // No store entry at all: a downloaded raster pack (`pack-000001`)
+        // has no `.mbtiles` file for the store to read, so the legacy
+        // `.png` template is the only correct answer.
+        val fake = FakeMbtiles { _, _, _, _ -> null }
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            assertEquals(
+                "http://127.0.0.1:$port/pack-000001/{z}/{x}/{y}.png",
+                server.tileUrl("pack-000001"),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun vectorLayerIdsDelegateToStore() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> null },
+            vectorIds = mapOf("vector.mbtiles" to listOf("water", "roads")),
+        )
+        val server = mbtilesServer(fake)
+        assertEquals(listOf("water", "roads"), server.vectorLayerIds("vector.mbtiles"))
+        assertEquals(emptyList<String>(), server.vectorLayerIds("raster.mbtiles"))
+    }
+
+    @Test
+    fun vectorLayerIdsAreEmptyWithoutAStore() {
+        val server = PackTileServer(packsDir = { seededDir() })
+        assertEquals(emptyList<String>(), server.vectorLayerIds("vector.mbtiles"))
     }
 
     @Test
