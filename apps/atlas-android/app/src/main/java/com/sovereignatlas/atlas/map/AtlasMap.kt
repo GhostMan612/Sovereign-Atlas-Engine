@@ -65,7 +65,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +103,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
 import com.sovereignatlas.atlas.AtlasServices
+import com.sovereignatlas.atlas.BuildConfig
 import com.sovereignatlas.atlas.R
 import com.sovereignatlas.atlas.android.AndroidRoutingLoader
 import com.sovereignatlas.atlas.android.DemSession
@@ -303,15 +303,19 @@ fun AtlasMapScreen(
     val nodeSettingsViewModel: SettingsViewModel = viewModel {
         SettingsViewModel(services.settingsRepository)
     }
-    val cartoKey by services.keys.cartoKey.collectAsState()
+    // P30/C18: the map-driving flows use collectAsStateWithLifecycle like
+    // every other flow in this file — collectAsState kept collecting while
+    // backgrounded, and the LaunchedEffect on activeOfflineMap could then
+    // fire a full setStyle with the app in the background.
+    val cartoKey by services.keys.cartoKey.collectAsStateWithLifecycle()
     val losMode by services.losState.mode.collectAsStateWithLifecycle(initialValue = LoSMode.Inactive)
     val losProfile by services.losState.profile.collectAsStateWithLifecycle(initialValue = null)
     val viewshedResult by services.viewshedState.result.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(viewshedResult) {
         pushViewshed(sink, viewshedResult)
     }
-    val activeOfflineMap by services.maps.activeMap.collectAsState()
-    val activeDem by services.maps.activeDem.collectAsState()
+    val activeOfflineMap by services.maps.activeMap.collectAsStateWithLifecycle()
+    val activeDem by services.maps.activeDem.collectAsStateWithLifecycle()
     // B9: true once the session tile quota is exhausted; the banner in
     // AtlasTelemetryHud offers a tap-to-reset while the server keeps 404ing.
     val quotaExhausted by services.tiles.quotaExhausted.collectAsStateWithLifecycle(initialValue = false)
@@ -466,12 +470,18 @@ fun AtlasMapScreen(
         if (uri != null) {
             mapScope.launch {
                 activityBannerLabel.value = "IMPORTING FIELD GIS DATASET..."
+                // P30/A14: a successful import can still carry notices (e.g. a
+                // GroundOverlay the vector parser cannot render). They replace
+                // the transient "IMPORTING..." banner instead of being dropped
+                // with it, so the operator sees what was lost.
+                var importNotices: List<String> = emptyList()
                 try {
                     val result = withContext(Dispatchers.IO) {
                         com.sovereignatlas.atlas.android.gis.AndroidGisImporter.importFromUri(context, uri)
                     }
                     val dataset = result.dataset
                     if (dataset != null) {
+                        importNotices = dataset.notices
                         services.gisRepository.addDataset(dataset)
                         activityBannerLabel.value = null
                     } else {
@@ -493,13 +503,28 @@ fun AtlasMapScreen(
                     val message = "GIS import failed: ${e.message ?: "unknown error"}"
                     activityBannerLabel.value = message
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                } finally {
+                    activityBannerLabel.value = importNotices.joinToString("; ").takeIf { it.isNotEmpty() }
                 }
             }
         }
     }
+    // P30/A13: paint and data are separate effects. A style drag (slider tick)
+    // changes only paint — it used to re-run pushUserGisDatasets too, which
+    // re-serializes every dataset's GeoJSON per tick. The paint effect keys on
+    // the dataset list (style included); the push effect keys on data identity
+    // only (id + visibility + the feature list's identity), so a style-only
+    // change does not re-push. Feature lists are immutable and replaced
+    // wholesale on re-import (with a new id), so the identity hash is a sound
+    // data-change signal here; a style reload still re-pushes via onStyleLoaded.
     LaunchedEffect(gisDatasets, styleRef.value) {
         val style = styleRef.value ?: return@LaunchedEffect
         syncUserGisLayers(style, gisDatasets)
+    }
+    val gisDatasetDataKeys = gisDatasets.map { dataset ->
+        Triple(dataset.id, dataset.isVisible, System.identityHashCode(dataset.features))
+    }
+    LaunchedEffect(gisDatasetDataKeys) {
         pushUserGisDatasets(sink, gisDatasets)
     }
     val hadOfflineMap = remember { mutableStateOf(false) }
@@ -588,22 +613,32 @@ fun AtlasMapScreen(
     val opsGraphics = remember { mutableStateOf<List<OperationalGraphic>>(emptyList()) }
     // Committed graphics plus a transient preview. The committed list is never
     // mutated by the preview, so the style-reload cache stays authoritative.
-    val displayGraphics = remember(opsGraphics.value, drawingMode, inProgressPoints) {
+    // P30/C22: this is a plain function over the flows, not a captured
+    // remember() value — onStyleLoaded is a first-composition snapshot, so
+    // reading displayGraphics inside it pushed stale/empty ops graphics on
+    // initial load. The remember below still derives the same list for
+    // composition; the callback reads it fresh from state instead.
+    fun computeDisplayGraphics(): List<OperationalGraphic> {
         val list = opsGraphics.value.toMutableList()
-        if (drawingMode != DrawingMode.NONE && inProgressPoints.isNotEmpty()) {
+        val mode = drawingModeFlow.value
+        val points = inProgressPointsFlow.value
+        if (mode != DrawingMode.NONE && points.isNotEmpty()) {
             val previewId = "preview-graphic"
-            val preview: OperationalGraphic? = when (drawingMode) {
+            val preview: OperationalGraphic? = when (mode) {
                 DrawingMode.TACTICAL_LINE ->
-                    OperationalGraphic.TacticalLine(previewId, inProgressPoints)
+                    OperationalGraphic.TacticalLine(previewId, points)
                 DrawingMode.MEDEVAC_ZONE ->
-                    OperationalGraphic.TacticalZone(previewId, inProgressPoints, ZoneType.MEDEVAC)
+                    OperationalGraphic.TacticalZone(previewId, points, ZoneType.MEDEVAC)
                 DrawingMode.RESTRICTED_ZONE ->
-                    OperationalGraphic.TacticalZone(previewId, inProgressPoints, ZoneType.RESTRICTED)
+                    OperationalGraphic.TacticalZone(previewId, points, ZoneType.RESTRICTED)
                 DrawingMode.NONE -> null
             }
             if (preview != null) list.add(preview)
         }
-        list
+        return list
+    }
+    val displayGraphics = remember(opsGraphics.value, drawingMode, inProgressPoints) {
+        computeDisplayGraphics()
     }
     val layerManagerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Rotation survival (audit C8 / plan P21): the MapView's own saved state
@@ -653,9 +688,10 @@ fun AtlasMapScreen(
                 syncTerrainHillshade(style, demUrl)
             }
         }
-        if (applyOnlineBase) {
-            applyBaseSource(style, services, baseProviderId.value, basePackId.value)
-        }
+        // P30/C13: applyBaseSource used to run twice on every initial load —
+        // once here without the key and once below with it — each call
+        // removing and re-adding the base source+layer. Only the keyed call
+        // below remains; the no-key call is deleted, not moved.
         // The active pbf pack is the style's single vector source
         // ("atlas-offline" in offline_style.json); its fill/line layers are
         // generated from the pack's vector_layers metadata by
@@ -682,7 +718,7 @@ fun AtlasMapScreen(
         pushPli(sink, services.pli.observe().value)
         pushMarkers(sink, services.markers.observe().value)
         pushMeshTracks(sink, services.markers.observe().value)
-        pushOpsGraphics(sink, displayGraphics)
+        pushOpsGraphics(sink, computeDisplayGraphics())
         pushRouteResult(sink, services.routing.result.value)
         if (showMgrsGrid.value) {
             val cached = mgrsCache.value
@@ -998,7 +1034,9 @@ fun AtlasMapScreen(
                         // not hit-testable" from "that layer id is wrong" from "the
                         // tap landed on nothing at all" — three different bugs that
                         // otherwise look identical from the outside.
-                        val anyHits = if (screen == null) {
+                        // P30/C16: gated behind BuildConfig.DEBUG. It ran
+                        // unconditionally on every map tap, in release builds too.
+                        val anyHits = if (!BuildConfig.DEBUG || screen == null) {
                             emptyList()
                         } else {
                             val slop = 32f * resources.displayMetrics.density
@@ -1025,19 +1063,23 @@ fun AtlasMapScreen(
                         val propertyId = hit?.getStringProperty(MapLibreFeatureSink.PROPERTY_ID)
                         val hitId = rootId?.takeIf { it.isNotBlank() }
                             ?: propertyId?.takeIf { it.isNotBlank() }
-                        // UNCONDITIONAL, including on zero hits. A hit count of 0 means
-                        // the layer is not hit-testable and no id plumbing will ever fix
-                        // it; that is a completely different bug from a lost id, and
+                        // UNCONDITIONAL in debug builds, including on zero hits.
+                        // A hit count of 0 means the layer is not hit-testable
+                        // and no id plumbing will ever fix it; that is a
+                        // completely different bug from a lost id, and
                         // conflating them is what made this take three attempts.
-                        Log.d(
-                            "AtlasMap",
-                            "waypoint query: screen=$screen " +
-                                "layer=${AtlasLayer.Waypoints.layerId} " +
-                                "layerPresent=${styleRef.value?.getLayer(AtlasLayer.Waypoints.layerId) != null} " +
-                                "hits=${hits.size} anyHits=${anyHits.size} " +
-                                "anyIds=${anyHits.mapNotNull { it.id() }.distinct().take(5)} " +
-                                "rootId=$rootId propertyId=$propertyId resolved=$hitId",
-                        )
+                        // P30/C16: the probe log is debug-only with the probe.
+                        if (BuildConfig.DEBUG) {
+                            Log.d(
+                                "AtlasMap",
+                                "waypoint query: screen=$screen " +
+                                    "layer=${AtlasLayer.Waypoints.layerId} " +
+                                    "layerPresent=${styleRef.value?.getLayer(AtlasLayer.Waypoints.layerId) != null} " +
+                                    "hits=${hits.size} anyHits=${anyHits.size} " +
+                                    "anyIds=${anyHits.mapNotNull { it.id() }.distinct().take(5)} " +
+                                    "rootId=$rootId propertyId=$propertyId resolved=$hitId",
+                            )
+                        }
                         if (!rootId.isNullOrBlank() && !propertyId.isNullOrBlank() &&
                             rootId != propertyId
                         ) {
@@ -1125,8 +1167,21 @@ fun AtlasMapScreen(
             }
         }
         lifecycle.addObserver(observer)
+        // P30/C12: onLowMemory is not a Lifecycle event, so it was never
+        // forwarded — the MapView never got the chance to drop its caches
+        // under memory pressure. A ComponentCallbacks on the application
+        // context covers it; onTrimMemory deliberately stays out, since the
+        // MapView API only takes the low-memory signal.
+        val memoryCallbacks = object : android.content.ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
+            override fun onLowMemory() {
+                mapView.onLowMemory()
+            }
+        }
+        context.applicationContext.registerComponentCallbacks(memoryCallbacks)
         onDispose {
             lifecycle.removeObserver(observer)
+            context.applicationContext.unregisterComponentCallbacks(memoryCallbacks)
         }
     }
     // Rotation survival (C8): hands the MapView its save hook alongside the

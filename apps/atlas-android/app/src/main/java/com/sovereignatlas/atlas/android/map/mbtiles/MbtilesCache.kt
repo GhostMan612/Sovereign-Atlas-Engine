@@ -31,30 +31,31 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
     /**
      * `format` / `vector_layers` / `minzoom` / `maxzoom` read once per pack
      * from its metadata table, plus the MIME type for its `format`. A pack
-     * whose metadata is missing or unparseable keeps the legacy `png`
-     * default and the legacy 0..28 window (the pack is still served;
-     * rejecting it is the scanner's job, not the tile server's) and
-     * declares no vector layers — but a pack that *does* declare a range
-     * is never queried past it.
+     * whose metadata is missing or unparseable keeps the legacy 0..28 window
+     * and declares no vector layers — but a pack that does not declare a
+     * known `format` has a null [mimeType] and is not served (P30/B12: no
+     * PNG default, unknown formats are rejected instead of served with a
+     * lying Content-Type). The scanner (B13) only lists packs with a
+     * readable format, so a pack reaching here without one is corrupt or
+     * side-loaded; a pack that *does* declare a range is never queried
+     * past it.
      */
     private data class PackMetadata(
-        val format: String,
+        val format: String?,
         val vectorLayerIds: List<String>,
-        val mimeType: String,
+        val mimeType: String?,
         val zoomRange: IntRange,
     )
 
     private fun openDb(packName: String, dbFile: File): SQLiteDatabase? {
         return dbHandles[packName] ?: synchronized(lock) {
-            dbHandles[packName] ?: runCatching {
-                SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-            }.getOrNull()?.also { dbHandles[packName] = it }
+            dbHandles[packName] ?: openDatabase(dbFile)?.also { dbHandles[packName] = it }
         }
     }
 
     private fun metadataFor(packName: String, db: SQLiteDatabase): PackMetadata {
         return packMetadata.getOrPut(packName) {
-            var format = "png"
+            var format: String? = null
             var vectorLayersJson: String? = null
             var minZoom = 0
             var maxZoom = 28
@@ -78,11 +79,12 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
                     }
                 }
             }
-            val mimeType = when (format.lowercase()) {
+            val mimeType: String? = when (format?.lowercase()) {
                 "pbf" -> "application/x-protobuf"
                 "jpg", "jpeg" -> "image/jpeg"
                 "webp" -> "image/webp"
-                else -> "image/png"
+                "png" -> "image/png"
+                else -> null
             }
             PackMetadata(format, parseVectorLayerIds(vectorLayersJson), mimeType, minZoom..maxZoom)
         }
@@ -108,6 +110,9 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
 
     override fun getTile(packName: String, z: Int, x: Int, y: Int): MbtilesTile? {
         if (!packName.endsWith(".mbtiles")) return null
+        // P30/B11: getTile validated no coordinate — a direct caller could
+        // pass any z (xyzToTmsY overflows at z >= 31) or a negative x/y.
+        if (z !in 0..30 || x < 0 || y < 0) return null
 
         val safeBaseDir = runCatching { baseDir.canonicalFile }.getOrNull() ?: return null
         val dbFile = runCatching { File(baseDir, packName).canonicalFile }.getOrNull() ?: return null
@@ -122,30 +127,57 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
         // Enforced before xyzToTmsY: z is inside the declared range here, so
         // the (1 shl z) shift below cannot overflow.
         if (z !in metadata.zoomRange) return null
-        val mimeType = metadata.mimeType
+        // P30/B12: a missing/corrupt/absent `format` no longer defaults to
+        // PNG, and unknown formats are rejected (null -> 404) instead of
+        // being served with a lying Content-Type.
+        val mimeType = metadata.mimeType ?: return null
 
         val tmsY = xyzToTmsY(z, y)
 
-        runCatching {
+        val tile = runCatching {
             db.rawQuery(
                 "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?",
                 arrayOf(z.toString(), x.toString(), tmsY.toString())
             ).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val data = cursor.getBlob(0)
-                    if (data != null) {
-                        return MbtilesTile(data, mimeType)
-                    }
-                }
+                if (cursor.moveToFirst()) cursor.getBlob(0) else null
             }
-        }
+        }.onFailure { error ->
+            // P30/B14: a query failure used to vanish into a bare 404.
+            android.util.Log.d(TAG, "getTile($packName/$z/$x/$y): tile query failed", error)
+        }.getOrNull() ?: return null
+        return MbtilesTile(tile, mimeType)
+    }
 
-        return null
+    /**
+     * P30/B14: opens the pack read-only with a busy timeout, so a file being
+     * copied in while it is read retries instead of failing at once with
+     * SQLITE_BUSY — and an open failure is logged at debug level instead of
+     * being swallowed into a bare null.
+     */
+    private fun openDatabase(dbFile: File): SQLiteDatabase? {
+        val db = runCatching {
+            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        }.onFailure { error ->
+            android.util.Log.d(TAG, "openDatabase(${dbFile.name}): open failed", error)
+        }.getOrNull() ?: return null
+        runCatching {
+            db.execSQL("PRAGMA busy_timeout = $BUSY_TIMEOUT_MS")
+        }.onFailure { error ->
+            android.util.Log.d(TAG, "openDatabase(${dbFile.name}): busy timeout not applied", error)
+        }
+        return db
     }
 
     override fun shutdown() {
         dbHandles.values.forEach { runCatching { it.close() } }
         dbHandles.clear()
         packMetadata.clear()
+    }
+
+    private companion object {
+        const val TAG = "MbtilesCache"
+
+        /** P30/B14: how long a read waits on a locked pack before failing. */
+        const val BUSY_TIMEOUT_MS = 5_000
     }
 }

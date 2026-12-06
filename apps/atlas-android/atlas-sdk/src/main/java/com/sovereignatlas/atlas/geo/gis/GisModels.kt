@@ -73,6 +73,19 @@ data class GisDataset(
     val truncated: Boolean = false,
     val skippedVertices: Int = 0,
     val skippedPlacemarks: Int = 0,
+    /**
+     * Coordinates dropped by the parser's keep-first-only Point rule (P30/A10):
+     * a KML Point carrying N coordinates renders its first and drops N - 1.
+     * Zero is the common case; a non-zero value means the import was lossy.
+     */
+    val droppedPointCoordinates: Int = 0,
+    /**
+     * Human-readable import notices for content the parser saw and could not
+     * carry as vector geometry (P30/A14): GroundOverlay / PhotoOverlay raster
+     * overlays and TimeSpan / TimeStamp metadata. Empty when nothing was lost.
+     * Surfaced to the operator on import; never silently swallowed.
+     */
+    val notices: List<String> = emptyList(),
 ) {
     fun toRenderFeatureCollection(): RenderFeatureCollection =
         RenderFeatureCollection(features.map { it.toRenderFeature() })

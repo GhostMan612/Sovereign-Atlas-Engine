@@ -89,8 +89,26 @@ class MapLibreFeatureSink(
     }
 
     fun replaceSourceFeatures(sourceId: String, features: RenderFeatureCollection) {
-        val style = styleProvider() ?: return
-        val source = style.getSourceAs<GeoJsonSource>(sourceId) ?: return
+        // Same logging policy as replace(): a missing style/source is logged,
+        // always — the silent `?: return` here was the A11/C19 finding, and
+        // the next race or failed install would otherwise be undebuggable.
+        val style = styleProvider()
+        if (style == null) {
+            android.util.Log.d(
+                TAG,
+                "replaceSourceFeatures($sourceId): style not ready, ${features.size} features dropped",
+            )
+            return
+        }
+        val source = style.getSourceAs<GeoJsonSource>(sourceId)
+        if (source == null) {
+            android.util.Log.w(
+                TAG,
+                "replaceSourceFeatures($sourceId): source '$sourceId' is not on the " +
+                    "style, ${features.size} features dropped",
+            )
+            return
+        }
         source.setGeoJson(toMapLibre(features))
     }
 

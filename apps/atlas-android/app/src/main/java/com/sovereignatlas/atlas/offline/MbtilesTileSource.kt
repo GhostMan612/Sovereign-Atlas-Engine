@@ -43,7 +43,15 @@ interface MbtilesTileSource {
     fun shutdown()
 }
 
-fun xyzToTmsY(z: Int, y: Int): Int = (1 shl z) - 1 - y
+/**
+ * XYZ y to TMS y. P30/B11: the shift overflows for z >= 31 (`1 shl 31` is
+ * negative) and wraps for negative z, so the range is enforced instead of
+ * trusting every caller to validate first.
+ */
+fun xyzToTmsY(z: Int, y: Int): Int {
+    require(z in 0..30) { "xyzToTmsY: z must be in 0..30, was $z" }
+    return (1 shl z) - 1 - y
+}
 
 fun vectorTileTemplateUrl(templated: String): String =
     templated.replace(Regex("\\.png$"), ".pbf")

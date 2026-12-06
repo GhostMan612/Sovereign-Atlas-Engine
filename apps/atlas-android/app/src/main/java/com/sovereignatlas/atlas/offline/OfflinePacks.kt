@@ -8,6 +8,15 @@ package com.sovereignatlas.atlas.offline
 import java.util.Locale
 
 const val PACK_STORE_CAPACITY = 64
+/**
+ * Planning estimate for the free-space check in [OfflineStore.plan]: bytes
+ * assumed per tile when the real per-tile size is not yet known (the record's
+ * `bytesPerTile` is 0 at plan time). Between a typical vector tile (~5 KiB)
+ * and a raster PNG (~50 KiB); deliberately approximate — the check only guards
+ * against starting a download the disk cannot plausibly hold, it is not a
+ * byte-exact budget.
+ */
+const val PLANNING_BYTES_PER_TILE = 32_768L
 const val MAX_SESSION_TILES = 4096
 const val BASEMAP_SESSION_TILES = MAX_SESSION_TILES
 const val DEM_SESSION_TILES = 2048

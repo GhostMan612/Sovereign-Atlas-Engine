@@ -83,12 +83,21 @@ object KmlStreamingParser {
         var endOfInput = false
         var skipTail = ""
         var skipContext: SkipContext? = null
+        // P30/A10: Points carrying several coordinates keep only the first; the
+        // rest are counted here instead of vanishing silently.
+        val pointDrops = DropCounter()
+        // P30/A14: overlay/time elements the vector parser cannot carry. Counted
+        // per chunk (with a carry tail so a tag straddling a chunk boundary is
+        // still seen once) and reported as import notices on the dataset.
+        val unsupportedCounts = LinkedHashMap<String, Int>()
+        var unsupportedScanTail = ""
         while (!endOfInput && vertexCount < MAX_VERTICES) {
             val read = reader.read(chunk)
             if (read == -1) {
                 endOfInput = true
             } else if (read > 0) {
                 val chunkText = String(chunk, 0, read)
+                unsupportedScanTail = countUnsupportedElements(chunkText, unsupportedScanTail, unsupportedCounts)
                 val context = skipContext
                 if (context != null) {
                     val scanText = skipTail + chunkText
@@ -132,7 +141,7 @@ object KmlStreamingParser {
                     skippedPlacemarks += 1
                     continue
                 }
-                val placemark = parsePlacemarkBlock(block, features.size, MAX_VERTICES - vertexCount)
+                val placemark = parsePlacemarkBlock(block, features.size, MAX_VERTICES - vertexCount, pointDrops)
                 val featuresBeforePlacemark = features.size
                 var placemarkSkippedVertices = placemark.skippedVertices
                 for (parsed in placemark.geometries) {
@@ -191,7 +200,68 @@ object KmlStreamingParser {
             truncated = truncated,
             skippedVertices = skippedVertices,
             skippedPlacemarks = skippedPlacemarks,
+            droppedPointCoordinates = pointDrops.dropped,
+            notices = buildUnsupportedNotices(unsupportedCounts),
         )
+    }
+
+    /** Counts dropped multi-coordinate Point values across one parse. */
+    private class DropCounter(var dropped: Int = 0)
+
+    private val UNSUPPORTED_ELEMENT_REGEX =
+        Regex("""<(?:[A-Za-z][A-Za-z0-9_.-]*:)?(GroundOverlay|PhotoOverlay|TimeSpan|TimeStamp)[\s/>]""")
+
+    private const val UNSUPPORTED_SCAN_TAIL_CHARS = 48
+
+    /**
+     * Counts opening tags the vector parser cannot carry ([UNSUPPORTED_ELEMENT_REGEX])
+     * in this chunk. [tail] is the end of the previous chunk, kept so a tag
+     * straddling the boundary is seen; only matches ending inside this chunk are
+     * counted, so a tag wholly inside the tail (counted last chunk) is not
+     * double-counted. Returns the new tail for the next chunk.
+     */
+    private fun countUnsupportedElements(
+        chunkText: String,
+        tail: String,
+        counts: MutableMap<String, Int>,
+    ): String {
+        val scanText = tail + chunkText
+        for (match in UNSUPPORTED_ELEMENT_REGEX.findAll(scanText)) {
+            if (match.range.last < tail.length) continue
+            val name = match.groupValues[1]
+            counts[name] = (counts[name] ?: 0) + 1
+        }
+        return if (scanText.length <= UNSUPPORTED_SCAN_TAIL_CHARS) {
+            scanText
+        } else {
+            scanText.substring(scanText.length - UNSUPPORTED_SCAN_TAIL_CHARS)
+        }
+    }
+
+    private fun buildUnsupportedNotices(counts: Map<String, Int>): List<String> {
+        val notices = ArrayList<String>()
+        val groundOverlays = counts["GroundOverlay"] ?: 0
+        if (groundOverlays > 0) {
+            notices.add(
+                "GroundOverlay not supported as vector overlay " +
+                    "($groundOverlays skipped; raster image + LatLonBox dropped)",
+            )
+        }
+        val photoOverlays = counts["PhotoOverlay"] ?: 0
+        if (photoOverlays > 0) {
+            notices.add(
+                "PhotoOverlay not supported as vector overlay ($photoOverlays skipped)",
+            )
+        }
+        val timeSpans = counts["TimeSpan"] ?: 0
+        if (timeSpans > 0) {
+            notices.add("TimeSpan metadata not supported ($timeSpans dropped)")
+        }
+        val timeStamps = counts["TimeStamp"] ?: 0
+        if (timeStamps > 0) {
+            notices.add("TimeStamp metadata not supported ($timeStamps dropped)")
+        }
+        return notices
     }
 
     private class BlockExtraction(
@@ -577,7 +647,7 @@ object KmlStreamingParser {
         val skippedVertices: Int = 0,
     )
 
-    private fun parsePlacemarkBlock(block: String, baseFeatureCount: Int, vertexBudget: Int): ParsedPlacemark {
+    private fun parsePlacemarkBlock(block: String, baseFeatureCount: Int, vertexBudget: Int, pointDrops: DropCounter): ParsedPlacemark {
         val name = elementText(block, "name") ?: "Feature ${baseFeatureCount + 1}"
         val description = elementText(block, "description")
         val properties = HashMap<String, RenderProperty>()
@@ -618,7 +688,7 @@ object KmlStreamingParser {
             searchFrom = dataElement.end
             if (searchFrom >= block.length) break
         }
-        val parsedGeometries = parseGeometries(block, vertexBudget, 0)
+        val parsedGeometries = parseGeometries(block, vertexBudget, 0, pointDrops)
         return ParsedPlacemark(properties, parsedGeometries.geometries, parsedGeometries.skippedVertices)
     }
 
@@ -672,7 +742,7 @@ object KmlStreamingParser {
         val elevationM: Double?,
     )
 
-    private fun parseGeometries(block: String, budget: Int, depth: Int): ParsedGeometries {
+    private fun parseGeometries(block: String, budget: Int, depth: Int, pointDrops: DropCounter): ParsedGeometries {
         if (depth > MAX_GEOMETRY_NESTING || budget <= 0) return ParsedGeometries(emptyList())
         val geometries = ArrayList<ParsedGeometry>()
         var used = 0
@@ -692,7 +762,7 @@ object KmlStreamingParser {
             when (next.third) {
                 "MultiGeometry" -> {
                     val innerText = if (element.selfClosing) "" else block.substring(element.contentStart, element.closingStart)
-                    val inner = parseGeometries(innerText, budget - used, depth + 1)
+                    val inner = parseGeometries(innerText, budget - used, depth + 1, pointDrops)
                     if (inner.geometries.size > 1 && inner.geometries.all { it.geometry is RenderGeometry.Polygon }) {
                         geometries.add(
                             ParsedGeometry(
@@ -740,6 +810,13 @@ object KmlStreamingParser {
                 "Point" -> {
                     val result = extractCoordinates(block.substring(element.start, element.end), budget - used)
                     if (!result.truncated && result.points.isNotEmpty()) {
+                        // Keep-first-only, by design (see RenderGeometry.kt:38 for
+                        // the deliberate 1-point LineString twin) — but the
+                        // dropped coordinates are counted on the dataset (A10)
+                        // instead of vanishing silently.
+                        if (result.points.size > 1) {
+                            pointDrops.dropped += result.points.size - 1
+                        }
                         geometries.add(
                             ParsedGeometry(
                                 RenderGeometry.Point(result.points.first()),

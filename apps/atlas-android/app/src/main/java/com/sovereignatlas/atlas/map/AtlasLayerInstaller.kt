@@ -12,10 +12,12 @@ import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.Source
 import org.maplibre.geojson.FeatureCollection
 
 object AtlasLayerIds {
@@ -79,7 +81,6 @@ object AtlasLayerIds {
     const val USER_GIS_FILL_PREFIX = "user-gis-fill-"
     const val USER_GIS_LINE_PREFIX = "user-gis-line-"
     const val USER_GIS_CIRCLE_PREFIX = "user-gis-circle-"
-    const val TERRAIN_DEM_SOURCE = "terrain-dem-source"
     const val TERRAIN_HILLSHADE_LAYER = "atlas-terrain-hillshade"
     const val VIEWSHED_SOURCE = "atlas-viewshed-source"
     const val VIEWSHED_FILL_LAYER = "atlas-viewshed-fill-layer"
@@ -96,45 +97,67 @@ object AtlasLayerIds {
     const val USER_PUCK_IMAGE = "user-puck"
 }
 
+/**
+ * P30/C20: installAtlasLayers must be idempotent — a second call on the same
+ * Style used to throw on the duplicate source/layer. Every add below goes
+ * through one of these guards; it was previously safe only because
+ * onStyleLoaded runs once per fresh style.
+ */
+private fun addSourceIfAbsent(style: Style, source: Source) {
+    if (style.getSource(source.id) == null) style.addSource(source)
+}
+
+private fun addLayerIfAbsent(style: Style, layer: Layer) {
+    if (style.getLayer(layer.id) == null) style.addLayer(layer)
+}
+
+private fun addLayerAboveIfAbsent(style: Style, layer: Layer, above: String) {
+    if (style.getLayer(layer.id) == null) style.addLayerAbove(layer, above)
+}
+
+private fun addLayerBelowIfAbsent(style: Style, layer: Layer, below: String) {
+    if (style.getLayer(layer.id) == null) style.addLayerBelow(layer, below)
+}
+
 fun installAtlasLayers(style: Style) {
-    style.addSource(GeoJsonSource(AtlasLayerIds.WAYPOINTS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.TRACK_SOURCE))
-    style.addSource(
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.WAYPOINTS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.TRACK_SOURCE))
+    addSourceIfAbsent(style,
         GeoJsonSource(
             AtlasLayerIds.SCRUB_SOURCE,
             GeoJsonOptions().withSynchronousUpdate(true),
         ),
     )
-    style.addSource(GeoJsonSource(AtlasLayerIds.MEASURE_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.MEASURE_DOTS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.GRATICULE_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.RINGS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.POSITION_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MEASURE_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MEASURE_DOTS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.GRATICULE_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.RINGS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.POSITION_SOURCE))
     // Synchronous update: the patents collection is pushed wholesale on camera
     // idle, and a deferred update leaves a visible gap between the camera settling
     // and the parcels appearing.
-    style.addSource(
+    addSourceIfAbsent(style,
         GeoJsonSource(
             AtlasLayerIds.HISTORICAL_PATENTS_SOURCE,
             GeoJsonOptions().withSynchronousUpdate(true),
         ),
     )
-    style.addSource(GeoJsonSource(AtlasLayerIds.HISTORICAL_DOSSIERS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.GOTO_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.FENCE_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.MGRS_LINE_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.MGRS_LABEL_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.ROUTE_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.PLI_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.MARKER_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.MESH_TRACK_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.OPS_GRAPHICS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.LOS_OBSERVER_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.LOS_TARGET_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.LOS_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.LOS_BLOCK_SOURCE))
-    style.addSource(GeoJsonSource(AtlasLayerIds.VIEWSHED_SOURCE))
-    style.addLayer(
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.HISTORICAL_DOSSIERS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.GOTO_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.FENCE_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MGRS_LINE_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MGRS_LABEL_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.ROUTE_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.PLI_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MARKER_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.MESH_TRACK_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.OPS_GRAPHICS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.LOS_OBSERVER_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.LOS_TARGET_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.LOS_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.LOS_BLOCK_SOURCE))
+    addSourceIfAbsent(style, GeoJsonSource(AtlasLayerIds.VIEWSHED_SOURCE))
+    addLayerIfAbsent(style,
         SymbolLayer(
             AtlasLayerIds.WAYPOINTS_LAYER,
             AtlasLayerIds.WAYPOINTS_SOURCE,
@@ -157,7 +180,7 @@ fun installAtlasLayers(style: Style) {
             PropertyFactory.textIgnorePlacement(true),
         ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.TRACK_LAYER, AtlasLayerIds.TRACK_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor("#39FF14"),
@@ -165,7 +188,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.lineOpacity(0.9f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.SCRUB_LAYER, AtlasLayerIds.SCRUB_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage("scrub-icon"),
@@ -173,14 +196,14 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.iconAllowOverlap(true),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.MEASURE_LAYER, AtlasLayerIds.MEASURE_SOURCE)
             .withProperties(
                 PropertyFactory.lineWidth(3.0f),
                 PropertyFactory.lineOpacity(0.9f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         CircleLayer(
             AtlasLayerIds.MEASURE_DOTS_LAYER,
             AtlasLayerIds.MEASURE_DOTS_SOURCE,
@@ -189,21 +212,21 @@ fun installAtlasLayers(style: Style) {
             PropertyFactory.circleOpacity(0.9f),
         ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.GRATICULE_LAYER, AtlasLayerIds.GRATICULE_SOURCE)
             .withProperties(
                 PropertyFactory.lineWidth(1.0f),
                 PropertyFactory.lineOpacity(0.7f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.RINGS_LAYER, AtlasLayerIds.RINGS_SOURCE)
             .withProperties(
                 PropertyFactory.lineWidth(1.5f),
                 PropertyFactory.lineOpacity(0.7f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.POSITION_LAYER, AtlasLayerIds.POSITION_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage("gps-puck-icon"),
@@ -214,14 +237,14 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.iconAllowOverlap(true),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         CircleLayer(AtlasLayerIds.GOTO_LAYER, AtlasLayerIds.GOTO_SOURCE)
             .withProperties(
                 PropertyFactory.circleRadius(12.0f),
                 PropertyFactory.circleOpacity(0.9f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.FENCE_LAYER, AtlasLayerIds.FENCE_SOURCE)
             .withProperties(
                 PropertyFactory.lineWidth(2.0f),
@@ -232,21 +255,21 @@ fun installAtlasLayers(style: Style) {
     // navigational overlay. addLayer is used deliberately: plain addLayer is
     // the form verified to paint on device, and addLayerBelow has produced
     // layers present in style.layers that never render.
-    style.addLayer(
+    addLayerIfAbsent(style,
         FillLayer(AtlasLayerIds.HISTORICAL_PATENTS_FILL, AtlasLayerIds.HISTORICAL_PATENTS_SOURCE)
             .withProperties(
                 PropertyFactory.fillColor("#C8912B"),
                 PropertyFactory.fillOpacity(0.3f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.HISTORICAL_PATENTS_BORDER, AtlasLayerIds.HISTORICAL_PATENTS_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor("#8A5F13"),
                 PropertyFactory.lineWidth(2.0f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         CircleLayer(AtlasLayerIds.HISTORICAL_DOSSIERS_LAYER, AtlasLayerIds.HISTORICAL_DOSSIERS_SOURCE)
             .withProperties(
                 PropertyFactory.circleColor("#E5A93C"),
@@ -260,7 +283,7 @@ fun installAtlasLayers(style: Style) {
     // on device, so this is defence in depth rather than a bug fix: it removes
     // three more uses of addLayerBelow, leaving only the two ops-graphics layers,
     // which must stay below MESH_TRACK_LAYER by design, and PLI.
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.MGRS_LINE_LAYER, AtlasLayerIds.MGRS_LINE_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor("#7A8A7A"),
@@ -268,7 +291,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.lineOpacity(0.7f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.MGRS_LABEL_LAYER, AtlasLayerIds.MGRS_LABEL_SOURCE)
             .withProperties(
                 PropertyFactory.textField(Expression.get("title")),
@@ -278,7 +301,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.textIgnorePlacement(false),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.ROUTE_LAYER, AtlasLayerIds.ROUTE_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor("#39FF14"),
@@ -289,7 +312,7 @@ fun installAtlasLayers(style: Style) {
     // Plain addLayer, not addLayerBelow: with addLayerBelow the CoT marker layer
     // sat in the style but never painted on device while its source held the
     // data, and addLayer rendered immediately. Markers belong on top regardless.
-    style.addLayer(
+    addLayerIfAbsent(style,
         CircleLayer(AtlasLayerIds.MARKER_LAYER, AtlasLayerIds.MARKER_SOURCE)
             .withProperties(
                 PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
@@ -298,7 +321,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.circleStrokeWidth(2f),
             ),
     )
-    style.addLayerAbove(
+    addLayerAboveIfAbsent(style,
         SymbolLayer(AtlasLayerIds.MESH_TRACK_LAYER, AtlasLayerIds.MESH_TRACK_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage(Expression.get("affiliation")),
@@ -316,7 +339,7 @@ fun installAtlasLayers(style: Style) {
     // Operational graphics sit directly below the CoT track layer so drawn
     // shapes never obscure track icons or their callsign labels. Geometry
     // filters split one source into zone fills and tactical lines.
-    style.addLayerBelow(
+    addLayerBelowIfAbsent(style,
         FillLayer(AtlasLayerIds.OPS_ZONE_LAYER, AtlasLayerIds.OPS_GRAPHICS_SOURCE)
             .withProperties(
                 PropertyFactory.fillColor(Expression.get("fillColor")),
@@ -327,7 +350,7 @@ fun installAtlasLayers(style: Style) {
             ),
         AtlasLayerIds.MESH_TRACK_LAYER,
     )
-    style.addLayerBelow(
+    addLayerBelowIfAbsent(style,
         LineLayer(AtlasLayerIds.OPS_LINE_LAYER, AtlasLayerIds.OPS_GRAPHICS_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
@@ -340,7 +363,7 @@ fun installAtlasLayers(style: Style) {
             ),
         AtlasLayerIds.MESH_TRACK_LAYER,
     )
-    style.addLayerBelow(
+    addLayerBelowIfAbsent(style,
         SymbolLayer(AtlasLayerIds.PLI_LAYER, AtlasLayerIds.PLI_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage("blue-force-marker"),
@@ -353,7 +376,7 @@ fun installAtlasLayers(style: Style) {
             ),
         AtlasLayerIds.WAYPOINTS_LAYER,
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.LOS_OBSERVER_LAYER, AtlasLayerIds.LOS_OBSERVER_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage(AtlasLayerIds.USER_PUCK_IMAGE),
@@ -361,7 +384,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.iconAllowOverlap(true),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.LOS_TARGET_LAYER, AtlasLayerIds.LOS_TARGET_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage("wp-icon"),
@@ -369,7 +392,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.iconAllowOverlap(true),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         LineLayer(AtlasLayerIds.LOS_LAYER, AtlasLayerIds.LOS_SOURCE)
             .withProperties(
                 PropertyFactory.lineColor("#39FF14"),
@@ -377,7 +400,7 @@ fun installAtlasLayers(style: Style) {
                 PropertyFactory.lineOpacity(0.9f),
             ),
     )
-    style.addLayer(
+    addLayerIfAbsent(style,
         SymbolLayer(AtlasLayerIds.LOS_BLOCK_LAYER, AtlasLayerIds.LOS_BLOCK_SOURCE)
             .withProperties(
                 PropertyFactory.iconImage("scrub-icon"),
@@ -386,7 +409,7 @@ fun installAtlasLayers(style: Style) {
             ),
     )
     if (style.getLayer(AtlasLayerIds.WAYPOINTS_LAYER) != null) {
-        style.addLayerBelow(
+        addLayerBelowIfAbsent(style,
             FillLayer(AtlasLayerIds.VIEWSHED_FILL_LAYER, AtlasLayerIds.VIEWSHED_SOURCE)
                 .withProperties(
                     PropertyFactory.fillColor("#10151C"),
@@ -397,7 +420,7 @@ fun installAtlasLayers(style: Style) {
                 ),
             AtlasLayerIds.WAYPOINTS_LAYER,
         )
-        style.addLayerBelow(
+        addLayerBelowIfAbsent(style,
             LineLayer(AtlasLayerIds.VIEWSHED_LINE_LAYER, AtlasLayerIds.VIEWSHED_SOURCE)
                 .withProperties(
                     PropertyFactory.lineColor("#39C5F3"),
@@ -410,7 +433,7 @@ fun installAtlasLayers(style: Style) {
             AtlasLayerIds.WAYPOINTS_LAYER,
         )
     } else {
-        style.addLayer(
+        addLayerIfAbsent(style,
             FillLayer(AtlasLayerIds.VIEWSHED_FILL_LAYER, AtlasLayerIds.VIEWSHED_SOURCE)
                 .withProperties(
                     PropertyFactory.fillColor("#10151C"),
@@ -420,7 +443,7 @@ fun installAtlasLayers(style: Style) {
                     Expression.eq(Expression.geometryType(), Expression.literal("Polygon")),
                 ),
         )
-        style.addLayer(
+        addLayerIfAbsent(style,
             LineLayer(AtlasLayerIds.VIEWSHED_LINE_LAYER, AtlasLayerIds.VIEWSHED_SOURCE)
                 .withProperties(
                     PropertyFactory.lineColor("#39C5F3"),

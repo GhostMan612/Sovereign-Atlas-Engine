@@ -127,13 +127,37 @@ android {
         }
     }
 
-    // Fail-closed: any release task in the execution graph without complete,
-    // non-empty credentials and a non-empty keystore file fails before packaging
-    // can emit an unsigned artifact.
+    // Fail-closed: any task for a release-derived build type in the execution
+    // graph without complete, non-empty credentials and a non-empty keystore
+    // file fails before packaging can emit an unsigned artifact.
+    //
+    // P30/D10: the old guard matched only task names containing "release".
+    // Any future build type `initWith release` whose tasks do not contain
+    // "release" escaped it — exactly as `candidate` does today (unsigned by
+    // design, for local device checks only). The guard now derives the
+    // guarded set from the build types themselves: every non-debuggable build
+    // type (release, candidate, and anything later initWith release) is a
+    // release-derived type, and any task naming one is guarded. A new
+    // release-derived build type is therefore guarded automatically, with no
+    // name list to keep in sync.
+    //
+    // CANDIDATE APKS MUST NEVER BE DISTRIBUTED. The candidate build type is
+    // unsigned on purpose (local install / device verification only); it
+    // exists so a release-shaped build can be exercised without the signing
+    // key, and the guard above fails any candidate packaging task when
+    // signing is absent — which is always, since candidate sets
+    // signingConfig null. Distribution goes through the signed release build
+    // type only, under the release hold (issue #16).
     gradle.taskGraph.whenReady { taskGraph ->
-        def isRelease = taskGraph.allTasks.any { it.name.toLowerCase().contains("release") }
+        def releaseDerivedTypes = android.buildTypes
+            .findAll { buildType -> !buildType.debuggable }
+            .collect { buildType -> buildType.name.toLowerCase() }
+        def isReleaseDerived = taskGraph.allTasks.any { task ->
+            def lowerName = task.name.toLowerCase()
+            releaseDerivedTypes.any { type -> lowerName.contains(type) }
+        }
 
-        if (isRelease && !hasReleaseSigning) {
+        if (isReleaseDerived && !hasReleaseSigning) {
             throw new GradleException(
                 "FAIL-CLOSED: Release signing credentials missing. Halting before packaging."
             )

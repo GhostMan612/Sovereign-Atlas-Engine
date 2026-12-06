@@ -116,6 +116,16 @@ class HistoricalAssetMapperTest {
     }
 
     @Test
+    fun domainIdIsWrittenToTheFeatureRootIdToo() {
+        // P30/C23: the id used to live in the property bag only, on the
+        // false claim that no fromGeometry overload takes an id. The sink's
+        // dual-channel contract needs the root id as well.
+        val feature = patent().toMapLibreFeature()
+        assertEquals("lp-1", feature.id())
+        assertEquals("lp-1", feature.getStringProperty(ASSET_ID_PROPERTY))
+    }
+
+    @Test
     fun aRenderedFeatureIdIsPreferredOverTheProperty() {
         val feature = patent().toMapLibreFeature()
         val properties = com.google.gson.JsonObject()

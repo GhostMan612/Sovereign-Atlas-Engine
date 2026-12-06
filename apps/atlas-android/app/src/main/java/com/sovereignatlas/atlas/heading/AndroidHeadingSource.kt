@@ -27,6 +27,18 @@ final class AndroidHeadingSource(
     private val rotationMatrix = FloatArray(9)
     private val orientation = FloatArray(3)
 
+    // P30/C15: heading-up rotation is unthrottled at sensor rate — every
+    // rotation-vector event drove a moveCamera. Samples whose effective
+    // heading moved less than this since the last forwarded sample are
+    // dropped; sub-degree sensor jitter never reaches the map, while a real
+    // turn (any size, once it accumulates past the deadband) still does.
+    // The first sample is always forwarded so heading-up starts aligned.
+    private var lastForwardedDeg: Double? = null
+
+    companion object {
+        const val HEADING_DEADBAND_DEG = 1.0
+    }
+
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             try {
@@ -34,6 +46,14 @@ final class AndroidHeadingSource(
                 SensorManager.getOrientation(rotationMatrix, orientation)
                 val magnetic =
                     ((Math.toDegrees(orientation[0].toDouble()) % 360.0) + 360.0) % 360.0
+                val trueNorth = normalize(magnetic + declinationDeg())
+                val effectiveDeg = trueNorth
+                val last = lastForwardedDeg
+                if (last != null) {
+                    val delta = ((effectiveDeg - last + 540.0) % 360.0) - 180.0
+                    if (kotlin.math.abs(delta) < HEADING_DEADBAND_DEG) return
+                }
+                lastForwardedDeg = effectiveDeg
                 sampleListener?.invoke(
                     HeadingSample(
                         magnetic = AtlasHeading(
@@ -42,7 +62,7 @@ final class AndroidHeadingSource(
                         ),
                         accuracy = mapAccuracy(event.accuracy),
                         receivedAtMs = clockMs(),
-                        trueNorthDeg = normalize(magnetic + declinationDeg()),
+                        trueNorthDeg = trueNorth,
                         sensorTimeNanos = event.timestamp,
                     ),
                 )

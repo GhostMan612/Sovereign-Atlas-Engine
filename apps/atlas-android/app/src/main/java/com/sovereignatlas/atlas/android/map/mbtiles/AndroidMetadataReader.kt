@@ -19,8 +19,15 @@ import java.io.File
 class AndroidMetadataReader : MetadataReader {
 
     override fun readAll(file: File): Map<String, String>? {
+        // P30/B14: a busy timeout, so a file being copied in while it is read
+        // retries instead of failing at once with SQLITE_BUSY — and open/query
+        // failures are logged at debug level instead of vanishing into null.
         val db = runCatching {
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).also {
+                runCatching { it.execSQL("PRAGMA busy_timeout = $BUSY_TIMEOUT_MS") }
+            }
+        }.onFailure { error ->
+            android.util.Log.d(TAG, "readAll(${file.name}): open failed", error)
         }.getOrNull() ?: return null
 
         return try {
@@ -33,11 +40,12 @@ class AndroidMetadataReader : MetadataReader {
                 }
             }
             rows
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // A file that is not a SQLite database at all, or a schema without a
             // metadata table, must read as "no metadata" rather than take down
             // the caller. Returns null, not an empty map: no table is a different
             // fact from a table that happens to be empty.
+            android.util.Log.d(TAG, "readAll(${file.name}): metadata query failed", error)
             null
         } finally {
             runCatching { db.close() }
@@ -52,6 +60,10 @@ class AndroidMetadataReader : MetadataReader {
         readAll(file)?.let { metadata -> (metadata["name"] ?: "") to (metadata["description"] ?: "") }
 
     private companion object {
+        const val TAG = "AndroidMetadataReader"
         const val METADATA_QUERY = "SELECT name, value FROM metadata"
+
+        /** P30/B14: how long a read waits on a locked pack before failing. */
+        const val BUSY_TIMEOUT_MS = 5_000
     }
 }

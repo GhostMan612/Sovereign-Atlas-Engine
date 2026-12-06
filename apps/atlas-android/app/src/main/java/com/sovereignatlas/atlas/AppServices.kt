@@ -122,6 +122,11 @@ class AppServices(private val context: Context) {
     val mbtilesScanner: MbtilesScanner = DefaultMbtilesScanner(
         packsDir = { appContext.canonicalPackDirectory() },
         metadataReader = AndroidMetadataReader(),
+        // P30/B13: a skipped pack is a broken file the operator placed by
+        // hand — worth one debug line, not silence.
+        onSkipped = { file, reason ->
+            android.util.Log.d("AtlasServices", "scanPacks: skipping ${file.name} ($reason)")
+        },
     )
 
     val keys = AndroidKeyProvider(appContext)
