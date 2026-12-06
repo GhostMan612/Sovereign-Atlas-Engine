@@ -104,52 +104,40 @@ const val BLANK_STYLE_TERRAIN = """
 fun blankStyleTerrainJson(demTileUrl: String): String =
     BLANK_STYLE_TERRAIN.replace("___DEM_TILE_URL___", demTileUrl)
 
-fun buildMbtilesStyleJson(context: Context, absolutePath: String): String {
-    return buildMbtilesStyleJson(context, absolutePath, null, emptyList())
-}
-
+/**
+ * Builds the MBTiles offline style JSON from the bundled template.
+ *
+ * Single-DEM-owner rule (audit C3 / P18): this function performs NO DEM
+ * installation. It only substitutes the pack file URI and generates the
+ * vector layers from the pack's `vector_layers` metadata (audit B5/C10,
+ * P6). Terrain and hillshade are owned exclusively by the runtime path —
+ * [ensureDemSource] + [syncTerrainHillshade], invoked from `onStyleLoaded`
+ * — so a style built here never carries a second `raster-dem` source or
+ * hillshade layer. The `demTileUrl` parameter the old three-argument
+ * overload accepted was removed with the string surgery that consumed it;
+ * callers pass nothing.
+ */
 fun buildMbtilesStyleJson(
     context: Context,
     absolutePath: String,
-    demTileUrl: String?,
-): String {
-    return buildMbtilesStyleJson(context, absolutePath, demTileUrl, emptyList())
-}
-
-fun buildMbtilesStyleJson(
-    context: Context,
-    absolutePath: String,
-    demTileUrl: String?,
-    vectorLayerIds: List<String>,
+    vectorLayerIds: List<String> = emptyList(),
 ): String {
     val template = context.assets.open("offline_style.json").bufferedReader().use { it.readText() }
+    return buildMbtilesStyleJsonFromTemplate(template, absolutePath, vectorLayerIds)
+}
+
+/**
+ * Pure half of [buildMbtilesStyleJson]: substitutes the pack file URI into
+ * the template, generates the vector layers, and nothing else. Kept
+ * separate so the no-DEM-surgery contract is unit-testable on the JVM
+ * without an Android [Context].
+ */
+fun buildMbtilesStyleJsonFromTemplate(
+    template: String,
+    absolutePath: String,
+    vectorLayerIds: List<String> = emptyList(),
+): String {
     var json = template.replace("___FILE_URI___", "mbtiles://file://$absolutePath")
-    if (demTileUrl != null) {
-        json = json.replace(
-            "\"atlas-offline\": {",
-            "\"dem-source\": {\n" +
-                "      \"type\": \"raster-dem\",\n" +
-                "      \"encoding\": \"mapbox\",\n" +
-                "      \"tiles\": [\"$demTileUrl\"],\n" +
-                "      \"tileSize\": 256\n" +
-                "    },\n" +
-                "    \"atlas-offline\": {",
-        )
-        // The hillshade layer sits directly above the background, below the
-        // generated vector layers. It is anchored on the vector-layers
-        // placeholder (still present at this point) rather than on a
-        // hardcoded vector layer id, so it survives layers being generated
-        // from metadata instead of named in the template.
-        json = json.replace(
-            "}___VECTOR_LAYERS___",
-            "},\n" +
-                "    {\n" +
-                "      \"id\": \"hillshade-layer\",\n" +
-                "      \"type\": \"hillshade\",\n" +
-                "      \"source\": \"dem-source\"\n" +
-                "    }___VECTOR_LAYERS___",
-        )
-    }
     json = json.replace("___VECTOR_LAYERS___", buildVectorLayersJson(vectorLayerIds))
     return json
 }
