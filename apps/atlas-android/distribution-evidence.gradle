@@ -6,6 +6,7 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.time.Duration
 import java.time.Instant
 import java.util.zip.ZipFile
 
@@ -72,6 +73,11 @@ ext.validateDistributionEvidence = { Map request ->
             def expires = Instant.parse(doc.expiresAt as String)
             if (issued.isAfter(Instant.now()) || !expires.isAfter(issued)) failures << 'Approval validity interval malformed'
             if (!expires.isAfter(Instant.now())) failures << 'Approval expired'
+            // Approval validity is capped at 7 days from issuance, matching the
+            // independent publisher (independent-publisher/atlas_publisher/provenance.py),
+            // which denies provenance whose expires - issued exceeds 7 days. A
+            // decades-long approval must never pass this gate while failing there.
+            if (expires.isAfter(issued.plus(Duration.ofDays(7)))) failures << 'Approval validity window exceeds 7 days'
         } catch (Exception ignored) { failures << 'Approval expiry malformed' }
         def expected = request.expected
         if (!(expected instanceof Map)) return failures + ['Expected distribution identity missing']
