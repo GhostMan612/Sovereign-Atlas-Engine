@@ -91,7 +91,7 @@ tasks.register('verifyVersionContract') {
         // the single source, and that its isolated-copy fallback (needed
         // because CI copies samples/sdk-consumer/ alone, out of reach of
         // gradle.properties) still equals the single source.
-        def consumerBuild = rootProject.file('../samples/sdk-consumer/build.gradle')
+        def consumerBuild = rootProject.file('../../samples/sdk-consumer/build.gradle')
         if (!consumerBuild.isFile()) {
             throw new GradleException("P25: samples consumer build file not found: ${consumerBuild}")
         }
