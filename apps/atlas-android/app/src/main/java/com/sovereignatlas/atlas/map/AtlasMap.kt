@@ -1289,21 +1289,21 @@ fun AtlasMapScreen(
     // bundled template over the native mbtiles:// protocol, then re-installs
     // the atlas layers. Deselecting falls back to the online base WITHOUT a
     // full setStyle, preserving camera and overlays.
+    // Note: no DEM URL is passed into the style JSON (P18 / audit C3).
+    // Terrain + hillshade are owned solely by the runtime path
+    // (ensureDemSource + syncTerrainHillshade in onStyleLoaded), so the
+    // swapped style carries no second raster-dem source or hillshade layer.
+    // demStoreState stays a LaunchedEffect key: a DEM-store change must
+    // re-run the swap so onStyleLoaded re-installs the runtime DEM.
     LaunchedEffect(activeOfflineMap, demStoreState.value, mapRef.value) {
         val map = mapRef.value
         if (activeOfflineMap != null && map != null) {
             hadOfflineMap.value = true
             mapLoadingLabel.value = "MOUNTING OFFLINE MBTILES ARCHIVE"
             mapLoading.value = true
-            val demUrl = if (demStoreState.value != null) {
-                services.tiles.demTileUrl()
-            } else {
-                null
-            }
             val json = buildMbtilesStyleJson(
                 context,
                 activeOfflineMap!!.absolutePath,
-                demUrl,
             )
             map.setStyle(Style.Builder().fromJson(json)) { style ->
                 onStyleLoaded(style, map, false)

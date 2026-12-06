@@ -75,39 +75,29 @@ const val BLANK_STYLE_TERRAIN = """
 }
 """
 
+/**
+ * Builds the MBTiles offline style JSON from the bundled template.
+ *
+ * Single-DEM-owner rule (audit C3 / P18): this function performs NO DEM
+ * installation. It only substitutes the pack file URI. Terrain and hillshade
+ * are owned exclusively by the runtime path — [ensureDemSource] +
+ * [syncTerrainHillshade], invoked from `onStyleLoaded` — so a style built
+ * here never carries a second `raster-dem` source or hillshade layer.
+ * The `demTileUrl` parameter the old three-argument overload accepted was
+ * removed with the string surgery that consumed it; callers pass nothing.
+ */
 fun buildMbtilesStyleJson(context: Context, absolutePath: String): String {
-    return buildMbtilesStyleJson(context, absolutePath, null)
+    val template = context.assets.open("offline_style.json").bufferedReader().use { it.readText() }
+    return buildMbtilesStyleJsonFromTemplate(template, absolutePath)
 }
 
-fun buildMbtilesStyleJson(
-    context: Context,
-    absolutePath: String,
-    demTileUrl: String?,
-): String {
-    val template = context.assets.open("offline_style.json").bufferedReader().use { it.readText() }
-    var json = template.replace("___FILE_URI___", "mbtiles://file://$absolutePath")
-    if (demTileUrl != null) {
-        json = json.replace(
-            "\"atlas-offline\": {",
-            "\"dem-source\": {\n" +
-                "      \"type\": \"raster-dem\",\n" +
-                "      \"encoding\": \"mapbox\",\n" +
-                "      \"tiles\": [\"$demTileUrl\"],\n" +
-                "      \"tileSize\": 256\n" +
-                "    },\n" +
-                "    \"atlas-offline\": {",
-        )
-        json = json.replace(
-            "\"id\": \"water\",",
-            "\"id\": \"hillshade-layer\",\n" +
-                "      \"type\": \"hillshade\",\n" +
-                "      \"source\": \"dem-source\"\n" +
-                "    },\n" +
-                "    {\n" +
-                "      \"id\": \"water\",",
-        )
-    }
-    return json
+/**
+ * Pure half of [buildMbtilesStyleJson]: substitutes the pack file URI into
+ * the template and nothing else. Kept separate so the no-DEM-surgery
+ * contract is unit-testable on the JVM without an Android [Context].
+ */
+fun buildMbtilesStyleJsonFromTemplate(template: String, absolutePath: String): String {
+    return template.replace("___FILE_URI___", "mbtiles://file://$absolutePath")
 }
 
 fun applyCameraIntent(map: MapLibreMap, intent: AtlasCameraState) {
