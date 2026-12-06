@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas.map
 
 import android.content.Context
+import android.os.Bundle
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
@@ -101,7 +102,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.savedstate.SavedStateProvider
 import com.google.gson.JsonObject
 import com.sovereignatlas.atlas.AtlasServices
 import com.sovereignatlas.atlas.R
@@ -1131,12 +1131,14 @@ fun AtlasMapScreen(
     }
     // Rotation survival (C8): hands the MapView its save hook alongside the
     // lifecycle forwarding above. The registry calls this from
-    // Activity.onSaveInstanceState, before the activity is destroyed.
+    // Activity.onSaveInstanceState, before the activity is destroyed. The
+    // trailing lambda SAM-converts to the registry's SavedStateProvider,
+    // which is the nested SavedStateRegistry.SavedStateProvider in the
+    // savedstate version on this classpath.
     DisposableEffect(savedStateRegistry, mapView) {
-        val provider = SavedStateProvider {
+        savedStateRegistry.registerSavedStateProvider(MAP_VIEW_SAVED_STATE_KEY) {
             Bundle().also { mapView.onSaveInstanceState(it) }
         }
-        savedStateRegistry.registerSavedStateProvider(MAP_VIEW_SAVED_STATE_KEY, provider)
         onDispose {
             savedStateRegistry.unregisterSavedStateProvider(MAP_VIEW_SAVED_STATE_KEY)
         }
