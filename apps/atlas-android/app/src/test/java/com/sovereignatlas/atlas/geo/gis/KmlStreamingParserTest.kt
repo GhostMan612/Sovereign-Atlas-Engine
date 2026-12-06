@@ -5,6 +5,7 @@
 
 package com.sovereignatlas.atlas.geo.gis
 
+import com.sovereignatlas.atlas.core.LngLat
 import com.sovereignatlas.atlas.geo.render.RenderGeometry
 import com.sovereignatlas.atlas.geo.render.RenderProperty
 import java.io.ByteArrayInputStream
@@ -510,5 +511,330 @@ class KmlStreamingParserTest {
             RenderProperty.Text("Small"),
             dataset.features.first().properties["name"],
         )
+    }
+
+    // A18: the lenient spaced-coordinate behavior, pinned. A space after a
+    // comma is one tuple, not three fragments: the audit's exact example
+    // "-105.2500, 40.1250, 1850" parses to a single point. (Pre-fix it
+    // parsed to zero points — the leniency was intended but not delivered —
+    // so this test guards the parser fix, not just the behavior.)
+    @Test
+    fun parsesPointWithSpacesAfterCommas() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Spaced Point</name>
+            <Point>
+              <coordinates>-105.2500, 40.1250, 1850</coordinates>
+            </Point>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val feature = dataset.features.first()
+        assertTrue(feature.geometry is RenderGeometry.Point)
+        val pt = feature.geometry as RenderGeometry.Point
+        assertEquals(-105.2500, pt.coordinates.longitude, 1e-4)
+        assertEquals(40.1250, pt.coordinates.latitude, 1e-4)
+    }
+
+    @Test
+    fun parsesLineStringWithSpacesAfterCommas() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Spaced Trail</name>
+            <LineString>
+              <coordinates>-105.2500, 40.1250, 0 -105.2600, 40.1350, 100</coordinates>
+            </LineString>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val feature = dataset.features.first()
+        assertTrue(feature.geometry is RenderGeometry.LineString)
+        val line = feature.geometry as RenderGeometry.LineString
+        assertEquals(2, line.coordinates.size)
+        assertEquals(-105.2500, line.coordinates[0].longitude, 1e-4)
+        assertEquals(40.1350, line.coordinates[1].latitude, 1e-4)
+    }
+
+    // A8: rings that enclose no area are dropped — a 2-point outer ring is
+    // not a polygon, a collinear 3-point outer ring is not a polygon, and a
+    // degenerate inner ring drops only itself while the valid outer ring
+    // (and its placemark) survives.
+    @Test
+    fun degeneratePolygonRingsAreDropped() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Two Point Ring</name>
+            <Polygon>
+              <outerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-105.0,40.0 -104.0,40.0</coordinates>
+                </LinearRing>
+              </outerBoundaryIs>
+            </Polygon>
+          </Placemark>
+          <Placemark>
+            <name>Collinear Ring</name>
+            <Polygon>
+              <outerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-105.0,40.0 -104.0,40.0 -103.0,40.0</coordinates>
+                </LinearRing>
+              </outerBoundaryIs>
+            </Polygon>
+          </Placemark>
+          <Placemark>
+            <name>Good Outer Bad Hole</name>
+            <Polygon>
+              <outerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-105.0,40.0 -104.0,40.0 -104.0,41.0 -105.0,41.0</coordinates>
+                </LinearRing>
+              </outerBoundaryIs>
+              <innerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-102.8,40.2 -102.2,40.2</coordinates>
+                </LinearRing>
+              </innerBoundaryIs>
+            </Polygon>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val feature = dataset.features.first()
+        assertEquals(
+            RenderProperty.Text("Good Outer Bad Hole"),
+            feature.properties["name"],
+        )
+        assertTrue(feature.geometry is RenderGeometry.Polygon)
+        val poly = feature.geometry as RenderGeometry.Polygon
+        assertEquals(1, poly.coordinates.size)
+        assertEquals(5, poly.coordinates[0].size)
+    }
+
+    // A8: winding is normalized to RFC 7946 — the clockwise exterior comes
+    // back counterclockwise, and the counterclockwise hole comes back
+    // clockwise.
+    @Test
+    fun exteriorRingIsNormalizedToCounterClockwise() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Wound Zone</name>
+            <Polygon>
+              <outerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-105.0,40.0 -105.0,41.0 -104.0,41.0 -104.0,40.0</coordinates>
+                </LinearRing>
+              </outerBoundaryIs>
+              <innerBoundaryIs>
+                <LinearRing>
+                  <coordinates>-102.8,40.2 -102.2,40.2 -102.2,40.8 -102.8,40.8</coordinates>
+                </LinearRing>
+              </innerBoundaryIs>
+            </Polygon>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val poly = dataset.features.first().geometry as RenderGeometry.Polygon
+        assertEquals(2, poly.coordinates.size)
+        assertEquals(
+            listOf(
+                LngLat(-105.0, 40.0),
+                LngLat(-104.0, 40.0),
+                LngLat(-104.0, 41.0),
+                LngLat(-105.0, 41.0),
+                LngLat(-105.0, 40.0),
+            ),
+            poly.coordinates[0],
+        )
+        assertEquals(
+            listOf(
+                LngLat(-102.8, 40.2),
+                LngLat(-102.8, 40.8),
+                LngLat(-102.2, 40.8),
+                LngLat(-102.2, 40.2),
+                LngLat(-102.8, 40.2),
+            ),
+            poly.coordinates[1],
+        )
+    }
+
+    // A9: a Placemark opening tag longer than 16 KB, split across read
+    // chunks, survives. The 9,000-char test above passes pre-fix only
+    // because the '>' arrives in chunk 2; at 20,000 chars the '>' arrives
+    // in chunk 3, after the old 8,192-char discard bound wiped the tag.
+    @Test
+    fun parsesPlacemarkWithVeryLongOpeningTagSplitAcrossReadChunks() {
+        val longId = "x".repeat(20000)
+        val kml = "<kml><Placemark id=\"$longId\"><name>Long Tag</name>" +
+            "<Point><coordinates>-105.2500,40.1250</coordinates></Point>" +
+            "</Placemark></kml>"
+        val stream = ByteArrayInputStream(kml.toByteArray(StandardCharsets.UTF_8))
+        val dataset = KmlStreamingParser.parse(stream)
+        assertEquals(1, dataset.features.size)
+        assertTrue(dataset.features.first().geometry is RenderGeometry.Point)
+        assertEquals(
+            RenderProperty.Text("Long Tag"),
+            dataset.features.first().properties["name"],
+        )
+    }
+
+    @Test
+    fun parsesPlacemarkWithHundredKilobyteOpeningTagSplitAcrossReadChunks() {
+        val longId = "x".repeat(100000)
+        val kml = "<kml><Placemark id=\"$longId\"><name>Long Tag</name>" +
+            "<Point><coordinates>-105.2500,40.1250</coordinates></Point>" +
+            "</Placemark></kml>"
+        val stream = ByteArrayInputStream(kml.toByteArray(StandardCharsets.UTF_8))
+        val dataset = KmlStreamingParser.parse(stream)
+        assertEquals(1, dataset.features.size)
+        assertTrue(dataset.features.first().geometry is RenderGeometry.Point)
+        assertEquals(
+            RenderProperty.Text("Long Tag"),
+            dataset.features.first().properties["name"],
+        )
+    }
+
+    // A16: a '>' inside a quoted attribute value does not end the tag.
+    @Test
+    fun parsesPlacemarkWithGreaterThanInQuotedAttribute() {
+        val kml = """
+        <kml>
+          <Placemark id="a>b">
+            <name>GT</name>
+            <Point>
+              <coordinates>-105.2500,40.1250</coordinates>
+            </Point>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertTrue(dataset.features.first().geometry is RenderGeometry.Point)
+        assertEquals(
+            RenderProperty.Text("GT"),
+            dataset.features.first().properties["name"],
+        )
+    }
+
+    // A16, sharper: the quoted '>' cases that actually lost data pre-fix —
+    // a '>' in a <coordinates> attribute corrupted the coordinate text (the
+    // point vanished), and a '>' in a <Data name> made attributeValue
+    // return null (the property vanished).
+    @Test
+    fun greaterThanInQuotedAttributeDoesNotCorruptCoordinatesOrData() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Quoted</name>
+            <ExtendedData>
+              <Data name="x>y">
+                <value>Yes</value>
+              </Data>
+            </ExtendedData>
+            <Point>
+              <coordinates id="a>b">-105.2500,40.1250</coordinates>
+            </Point>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val feature = dataset.features.first()
+        assertTrue(feature.geometry is RenderGeometry.Point)
+        val pt = feature.geometry as RenderGeometry.Point
+        assertEquals(-105.2500, pt.coordinates.longitude, 1e-4)
+        assertEquals(40.1250, pt.coordinates.latitude, 1e-4)
+        assertEquals(RenderProperty.Text("Yes"), feature.properties["x>y"])
+    }
+
+    // A17: one malformed geometry element drops only itself. The Polygon
+    // below has no closing tag; the Point after it in the same placemark
+    // still parses.
+    @Test
+    fun malformedGeometryDoesNotDropLaterGeometries() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Broken Middle</name>
+            <MultiGeometry>
+              <Point>
+                <coordinates>-105.0,40.0</coordinates>
+              </Point>
+              <Polygon>
+                <outerBoundaryIs>
+                  <LinearRing>
+                    <coordinates>-105.0,40.0 -104.0,40.0 -104.0,41.0</coordinates>
+                  </LinearRing>
+                </outerBoundaryIs>
+              <Point>
+                <coordinates>-104.0,41.0</coordinates>
+              </Point>
+            </MultiGeometry>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(2, dataset.features.size)
+        assertTrue(dataset.features[0].geometry is RenderGeometry.Point)
+        assertTrue(dataset.features[1].geometry is RenderGeometry.Point)
+        val second = dataset.features[1].geometry as RenderGeometry.Point
+        assertEquals(-104.0, second.coordinates.longitude, 1e-9)
+        assertEquals(41.0, second.coordinates.latitude, 1e-9)
+    }
+
+    // A17: a truncated inner ring drops only that ring. The 99,994-point
+    // LineString leaves a 6-vertex budget for the polygon placemark: its
+    // 4-point outer ring fits, its 4-point inner ring does not (2 left),
+    // so the inner ring is truncated — and the polygon keeps its outer ring
+    // instead of being dropped whole. The preamble tuples are kept short
+    // on purpose: at ~20 chars each the placemark would pass the
+    // 2,000,000-char placemark cap and be skipped as oversized, which is
+    // a different code path.
+    @Test
+    fun truncatedInnerRingDropsOnlyThatRing() {
+        val preamble = (0 until 99994).joinToString(" ") { index ->
+            "${index % 10},${index % 10}"
+        }
+        val kml = "<kml><Placemark><name>Preamble</name>" +
+            "<LineString><coordinates>$preamble</coordinates></LineString>" +
+            "</Placemark><Placemark><name>Outer Only</name>" +
+            "<Polygon>" +
+            "<outerBoundaryIs><LinearRing><coordinates>" +
+            "-105.0,40.0 -104.0,40.0 -104.0,41.0 -105.0,41.0" +
+            "</coordinates></LinearRing></outerBoundaryIs>" +
+            "<innerBoundaryIs><LinearRing><coordinates>" +
+            "-102.8,40.2 -102.2,40.2 -102.2,40.8 -102.8,40.8" +
+            "</coordinates></LinearRing></innerBoundaryIs>" +
+            "</Polygon></Placemark></kml>"
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(2, dataset.features.size)
+        val feature = dataset.features[1]
+        assertEquals(
+            RenderProperty.Text("Outer Only"),
+            feature.properties["name"],
+        )
+        assertTrue(feature.geometry is RenderGeometry.Polygon)
+        val poly = feature.geometry as RenderGeometry.Polygon
+        assertEquals(1, poly.coordinates.size)
+        assertEquals(5, poly.coordinates[0].size)
     }
 }
