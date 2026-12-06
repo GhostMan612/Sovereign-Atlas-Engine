@@ -21,6 +21,15 @@ object GeoJsonParser {
 
     const val MAX_VERTICES = 100_000
 
+    /**
+     * Property key carrying a parsed coordinate altitude (RFC 7946 third
+     * position value) into the feature bag. `LngLat` has no altitude field by
+     * design, so elevation rides as a [RenderProperty.Number] instead of in
+     * the geometry. An explicit `properties.elevation_m` wins over the parsed
+     * altitude.
+     */
+    private const val ELEVATION_PROPERTY = "elevation_m"
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -61,13 +70,18 @@ object GeoJsonParser {
                         if (f != null) features.add(f)
                     }
                     else -> {
-                        val geom = parseGeometry(root)
-                        if (geom != null) {
+                        val parsed = parseGeometry(root)
+                        if (parsed != null) {
+                            val props = if (parsed.elevationM != null) {
+                                mapOf(ELEVATION_PROPERTY to RenderProperty.Number(parsed.elevationM))
+                            } else {
+                                emptyMap()
+                            }
                             features.add(
                                 GisFeature(
                                     id = "feature-0",
-                                    geometry = geom,
-                                    properties = emptyMap(),
+                                    geometry = parsed.geometry,
+                                    properties = props,
                                 ),
                             )
                         }
@@ -101,7 +115,8 @@ object GeoJsonParser {
 
     private fun parseFeature(obj: JsonObject, index: Int): GisFeature? {
         val geomObj = obj["geometry"] as? JsonObject ?: return null
-        val geometry = parseGeometry(geomObj) ?: return null
+        val parsed = parseGeometry(geomObj) ?: return null
+        val geometry = parsed.geometry
         val idVal = (obj["id"] as? JsonPrimitive)?.content ?: "feature-$index"
 
         val propObj = obj["properties"] as? JsonObject
@@ -119,6 +134,12 @@ object GeoJsonParser {
                 }
             }
         }
+        // RFC 7946 third position value, carried as a property because the
+        // geometry model has no altitude field. An explicit elevation_m in
+        // the feature's own properties wins over the coordinate altitude.
+        if (parsed.elevationM != null && !props.containsKey(ELEVATION_PROPERTY)) {
+            props[ELEVATION_PROPERTY] = RenderProperty.Number(parsed.elevationM)
+        }
 
         return GisFeature(
             id = idVal,
@@ -127,25 +148,36 @@ object GeoJsonParser {
         )
     }
 
-    private fun parseGeometry(obj: JsonObject): RenderGeometry? {
+    /**
+     * A parsed geometry plus the elevation of its representative coordinate,
+     * if any. Only a [RenderGeometry.Point] carries one: a LineString or
+     * Polygon has one altitude per vertex, which no single property can
+     * represent, so those keep `elevationM` null.
+     */
+    private class ParsedGeometry(
+        val geometry: RenderGeometry,
+        val elevationM: Double?,
+    )
+
+    private fun parseGeometry(obj: JsonObject): ParsedGeometry? {
         val type = (obj["type"] as? JsonPrimitive)?.content ?: return null
         val coords = obj["coordinates"] ?: return null
 
         return when (type) {
             "Point" -> parsePoint(coords)
-            "LineString" -> parseLineString(coords)
-            "Polygon" -> parsePolygon(coords)
-            "MultiPolygon" -> parseMultiPolygon(coords)
+            "LineString" -> parseLineString(coords)?.let { ParsedGeometry(it, null) }
+            "Polygon" -> parsePolygon(coords)?.let { ParsedGeometry(it, null) }
+            "MultiPolygon" -> parseMultiPolygon(coords)?.let { ParsedGeometry(it, null) }
             "MultiPoint" -> parseMultiPoint(coords)
-            "MultiLineString" -> parseMultiLineString(coords)
+            "MultiLineString" -> parseMultiLineString(coords)?.let { ParsedGeometry(it, null) }
             else -> null
         }
     }
 
-    private fun parsePoint(coords: JsonElement): RenderGeometry.Point? {
+    private fun parsePoint(coords: JsonElement): ParsedGeometry? {
         val arr = coords as? JsonArray ?: return null
         val pt = parseCoord(arr) ?: return null
-        return RenderGeometry.Point(pt)
+        return ParsedGeometry(RenderGeometry.Point(pt.position), pt.altitude)
     }
 
     private fun parseLineString(coords: JsonElement): RenderGeometry.LineString? {
@@ -153,7 +185,7 @@ object GeoJsonParser {
         val pts = ArrayList<LngLat>(arr.size)
         for (item in arr) {
             val pt = parseCoord(item as? JsonArray) ?: continue
-            pts.add(pt)
+            pts.add(pt.position)
         }
         if (pts.size < 2) return null
         return RenderGeometry.LineString(pts)
@@ -167,7 +199,7 @@ object GeoJsonParser {
             val ringPts = ArrayList<LngLat>(ringArr.size)
             for (item in ringArr) {
                 val pt = parseCoord(item as? JsonArray) ?: continue
-                ringPts.add(pt)
+                ringPts.add(pt.position)
             }
             if (ringPts.isNotEmpty()) {
                 val first = ringPts.first()
@@ -193,7 +225,7 @@ object GeoJsonParser {
                 val ringPts = ArrayList<LngLat>(ringArr.size)
                 for (item in ringArr) {
                     val pt = parseCoord(item as? JsonArray) ?: continue
-                    ringPts.add(pt)
+                    ringPts.add(pt.position)
                 }
                 if (ringPts.isNotEmpty()) {
                     val first = ringPts.first()
@@ -212,11 +244,11 @@ object GeoJsonParser {
         return RenderGeometry.MultiPolygon(polys)
     }
 
-    private fun parseMultiPoint(coords: JsonElement): RenderGeometry.Point? {
+    private fun parseMultiPoint(coords: JsonElement): ParsedGeometry? {
         val arr = coords as? JsonArray ?: return null
         val first = arr.firstOrNull() as? JsonArray ?: return null
         val pt = parseCoord(first) ?: return null
-        return RenderGeometry.Point(pt)
+        return ParsedGeometry(RenderGeometry.Point(pt.position), pt.altitude)
     }
 
     private fun parseMultiLineString(coords: JsonElement): RenderGeometry.LineString? {
@@ -225,18 +257,29 @@ object GeoJsonParser {
         val pts = ArrayList<LngLat>(first.size)
         for (item in first) {
             val pt = parseCoord(item as? JsonArray) ?: continue
-            pts.add(pt)
+            pts.add(pt.position)
         }
         if (pts.size < 2) return null
         return RenderGeometry.LineString(pts)
     }
 
-    private fun parseCoord(arr: JsonArray?): LngLat? {
+    /** A parsed position: lon/lat plus the optional RFC 7946 third value (altitude, metres). */
+    private class ParsedCoord(
+        val position: LngLat,
+        val altitude: Double?,
+    )
+
+    private fun parseCoord(arr: JsonArray?): ParsedCoord? {
         if (arr == null || arr.size < 2) return null
         val lon = (arr[0] as? JsonPrimitive)?.doubleOrNull ?: return null
         val lat = (arr[1] as? JsonPrimitive)?.doubleOrNull ?: return null
         if (!lon.isFinite() || !lat.isFinite()) return null
         if (lon < -180.0 || lon > 180.0 || lat < -90.0 || lat > 90.0) return null
-        return LngLat(lon, lat)
+        val altitude = if (arr.size >= 3) {
+            (arr[2] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+        } else {
+            null
+        }
+        return ParsedCoord(LngLat(lon, lat), altitude)
     }
 }
