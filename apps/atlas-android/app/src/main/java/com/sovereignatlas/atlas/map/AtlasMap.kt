@@ -135,7 +135,6 @@ import com.sovereignatlas.atlas.offline.mbtiles.MbtilesPack
 import com.sovereignatlas.atlas.offline.mbtiles.mbtilesLayerId
 import com.sovereignatlas.atlas.offline.mbtiles.mbtilesSafeId
 import com.sovereignatlas.atlas.offline.mbtiles.mbtilesSourceId
-import com.sovereignatlas.atlas.offline.vectorTileTemplateUrl
 import com.sovereignatlas.atlas.ui.los.TerrainProfileChart
 import com.sovereignatlas.atlas.core.AtlasBoundingBox
 import com.sovereignatlas.atlas.db.Track
@@ -612,23 +611,21 @@ fun AtlasMapScreen(
         if (applyOnlineBase) {
             applyBaseSource(style, services, baseProviderId.value, basePackId.value)
         }
-        // A pbf offline pack cannot render through a raster source, so it takes
-        // over the base slot with a VectorSource plus one fill/line layer per
-        // declared source layer. Raster packs keep the untouched raster path.
+        // The active pbf pack is the style's single vector source
+        // ("atlas-offline" in offline_style.json); its fill/line layers are
+        // generated from the pack's vector_layers metadata by
+        // buildMbtilesStyleJson (B5/C10), so there is no second atlas-base
+        // source fetching the same file over loopback HTTP. A pack that
+        // declares no layers renders only the background: say so instead
+        // of failing silently.
         val activeVectorPack = services.maps.activeMap.value
             ?.takeIf { it.format.equals("pbf", ignoreCase = true) }
-        if (activeVectorPack != null) {
-            val vectorUrl = services.tiles.tileUrl(activeVectorPack.name)
-                ?.let { vectorTileTemplateUrl(it) }
-            if (vectorUrl != null) {
-                ensureVectorBaseTemplate(
-                    style = style,
-                    template = vectorUrl,
-                    minZoom = activeVectorPack.minZoom,
-                    maxZoom = activeVectorPack.maxZoom,
-                    vectorLayerIds = activeVectorPack.vectorLayerIds,
-                )
-            }
+        if (activeVectorPack != null && activeVectorPack.vectorLayerIds.isEmpty()) {
+            Log.w(
+                "AtlasMap",
+                "Vector pack ${activeVectorPack.name} declares no vector_layers; " +
+                    "no base layers were generated and the map will render only the background.",
+            )
         }
         installAtlasLayers(style)
         ensureWaypointIcon(style)
@@ -1032,7 +1029,12 @@ fun AtlasMapScreen(
                 // server is not up, so fall back to the plain blank style
                 // rather than emitting a dangling source.
                 val initialJson = services.maps.activeMap.value?.let { offline ->
-                    buildMbtilesStyleJson(context, offline.absolutePath)
+                    buildMbtilesStyleJson(
+                        context,
+                        offline.absolutePath,
+                        demTileUrl = null,
+                        vectorLayerIds = offline.vectorLayerIds,
+                    )
                 } ?: if (services.tiles.demAvailable()) {
                     services.tiles.demTileUrl()?.let { demUrl ->
                         blankStyleTerrainJson(demUrl)
@@ -1401,6 +1403,7 @@ fun AtlasMapScreen(
                 context,
                 activeOfflineMap!!.absolutePath,
                 demUrl,
+                vectorLayerIds = activeOfflineMap!!.vectorLayerIds,
             )
             map.setStyle(Style.Builder().fromJson(json)) { style ->
                 onStyleLoaded(style, map, false)
