@@ -5,9 +5,13 @@
 
 package com.sovereignatlas.atlas.android.offline
 
+import com.sovereignatlas.atlas.offline.MAX_TILE_BYTES
 import com.sovereignatlas.atlas.offline.OfflineProviderDescriptor
 import com.sovereignatlas.atlas.offline.PER_TILE_TIMEOUT_MS
 import com.sovereignatlas.atlas.offline.resolveTileUrl
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -37,6 +41,30 @@ object AndroidHttpDownloader {
         headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
             ?: "SovereignAtlasEngine/0.1.0"
 
+    /**
+     * Reads [stream] fully, but never past [maxBytes] ([MAX_TILE_BYTES] by
+     * default). A tile server that answers with an unbounded body — a
+     * misconfigured endpoint, or a hostile one — used to be read whole into
+     * memory by `readBytes()` (audit B7); here the read fails fast with an
+     * [IOException] instead, which the downloader retries like any other
+     * transient tile failure.
+     */
+    internal fun readCappedBytes(stream: InputStream, maxBytes: Int = MAX_TILE_BYTES): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IOException("tile response exceeds $maxBytes bytes")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     fun httpChunk(
         descriptor: OfflineProviderDescriptor,
         z: Int,
@@ -63,7 +91,7 @@ object AndroidHttpDownloader {
             }
             connection.connect()
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
-            return connection.inputStream.use { it.readBytes() }
+            return connection.inputStream.use { readCappedBytes(it) }
         } finally {
             connection.disconnect()
         }

@@ -5,12 +5,17 @@
 
 package com.sovereignatlas.atlas.android.offline
 
+import com.sovereignatlas.atlas.offline.MAX_TILE_BYTES
 import com.sovereignatlas.atlas.offline.OfflineBuiltinProviders
 import com.sovereignatlas.atlas.offline.resolveTileUrl
 import com.sovereignatlas.atlas.offline.withApiKey
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,5 +103,32 @@ final class AndroidHttpDownloaderTest {
             resolved!!.contains("{key}"),
         )
         assertTrue(resolved.contains("key=runtime-key"))
+    }
+
+    @Test
+    fun readCappedBytesReturnsSmallResponsesUnchanged() {
+        val bytes = "tile-bytes".toByteArray(Charsets.UTF_8)
+        assertArrayEquals(
+            bytes,
+            AndroidHttpDownloader.readCappedBytes(ByteArrayInputStream(bytes), maxBytes = 64),
+        )
+    }
+
+    @Test
+    fun readCappedBytesRejectsAResponseOverTheCap() {
+        // B7: the transport used to read a tile response whole with no bound.
+        // Past the cap the read fails fast instead of growing memory without
+        // limit; the downloader retries it like any other transient failure.
+        val oversized = ByteArray(65) { 1 }
+        assertThrows(IOException::class.java) {
+            AndroidHttpDownloader.readCappedBytes(ByteArrayInputStream(oversized), maxBytes = 64)
+        }
+    }
+
+    @Test
+    fun theDefaultTileSizeCapIsEightMebibytes() {
+        // Far above any legitimate tile (hundreds of KB PNG/JPEG, a few MB
+        // dense PBF) and far below an unbounded read.
+        assertEquals(8 * 1024 * 1024, MAX_TILE_BYTES)
     }
 }
