@@ -455,7 +455,6 @@ private fun layerSourceId(layer: Layer): String? {
     }
 }
 
-
 fun syncHistoricalBlueprintLayers(
     style: Style,
     inView: List<SanbornBlueprint>,
