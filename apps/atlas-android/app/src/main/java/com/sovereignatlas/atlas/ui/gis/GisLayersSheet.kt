@@ -308,6 +308,34 @@ private fun GisDatasetCard(
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
+
+                    // A5: the vertex cap truncates silently by design — say so
+                    // instead of reporting the partial count as complete.
+                    // The skip counts are lower bounds (the unread tail is
+                    // never counted), so when both are zero the badge says
+                    // only that the import stopped at the cap.
+                    if (dataset.truncated) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF3A2A10))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = if (dataset.skippedVertices > 0 || dataset.skippedPlacemarks > 0) {
+                                    "TRUNCATED — ${dataset.skippedVertices} vertices, " +
+                                        "${dataset.skippedPlacemarks} placemarks skipped " +
+                                        "(100,000-vertex cap)"
+                                } else {
+                                    "TRUNCATED — import stopped at the 100,000-vertex cap"
+                                },
+                                color = WarningAmber,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

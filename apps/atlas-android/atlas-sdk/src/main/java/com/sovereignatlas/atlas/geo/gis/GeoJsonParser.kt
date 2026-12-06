@@ -35,8 +35,29 @@ object GeoJsonParser {
         val root = json.parseToJsonElement(jsonString)
         val features = ArrayList<GisFeature>()
         var vertexCount = 0
+        // A5: truncation accounting. Features parsed after the vertex budget
+        // is exhausted are dropped; each dropped feature counts once toward
+        // skippedPlacemarks (GeoJSON has no placemarks — these are skipped
+        // features) with its vertices in skippedVertices. A single feature
+        // that alone exceeds the budget is still added wholesale (see A7);
+        // that hole is out of P15 scope and is not flagged here.
+        var truncated = false
+        var skippedVertices = 0
+        var skippedPlacemarks = 0
 
         fun checkVertexBudget() = vertexCount < MAX_VERTICES
+
+        fun addOrSkipFeature(f: GisFeature?) {
+            if (f == null) return
+            if (checkVertexBudget()) {
+                features.add(f)
+                vertexCount += f.geometry.allCoordinates().size
+            } else {
+                truncated = true
+                skippedPlacemarks += 1
+                skippedVertices += f.geometry.allCoordinates().size
+            }
+        }
 
         when (root) {
             is JsonObject -> {
@@ -47,11 +68,7 @@ object GeoJsonParser {
                         if (array != null) {
                             for (item in array) {
                                 if (item is JsonObject) {
-                                    val f = parseFeature(item, features.size)
-                                    if (f != null && checkVertexBudget()) {
-                                        features.add(f)
-                                        vertexCount += f.geometry.allCoordinates().size
-                                    }
+                                    addOrSkipFeature(parseFeature(item, features.size))
                                 }
                             }
                         }
@@ -76,12 +93,8 @@ object GeoJsonParser {
             }
             is JsonArray -> {
                 for (item in root) {
-                    if (item is JsonObject && checkVertexBudget()) {
-                        val f = parseFeature(item, features.size)
-                        if (f != null) {
-                            features.add(f)
-                            vertexCount += f.geometry.allCoordinates().size
-                        }
+                    if (item is JsonObject) {
+                        addOrSkipFeature(parseFeature(item, features.size))
                     }
                 }
             }
@@ -96,6 +109,9 @@ object GeoJsonParser {
             featureCount = features.size,
             features = features,
             sourcePathOrUri = sourcePathOrUri,
+            truncated = truncated,
+            skippedVertices = skippedVertices,
+            skippedPlacemarks = skippedPlacemarks,
         )
     }
 
