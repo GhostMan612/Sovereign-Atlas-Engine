@@ -61,6 +61,13 @@ private fun httpGet(url: String): Pair<Int, ByteArray> {
 
 private class FakeMetadataReader : MetadataReader {
     override fun read(file: File): Pair<String, String>? = file.name to ""
+
+    // P30/B13: the scanner lists a pack only when readAll declares a
+    // format. The real files this test seeds carry format=pbf in their
+    // metadata table, so the fake models that instead of relying on the
+    // default readAll projection (name/description only, no format).
+    override fun readAll(file: File): Map<String, String>? =
+        mapOf("name" to "Test Pack", "format" to "pbf")
 }
 
 /**

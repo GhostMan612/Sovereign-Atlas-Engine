@@ -263,6 +263,81 @@ final class OfflineStoreTest {
     }
 
     @Test
+    fun packStoreCapacityIsEnforcedByRefusal() {
+        // P30/B10: the 65th pack is refused with a reason. Oldest-first
+        // eviction was rejected deliberately — silently deleting a user's
+        // downloaded pack to make room is data loss.
+        val target = store(tempDir())
+        repeat(PACK_STORE_CAPACITY) { index ->
+            val outcome = target.plan(
+                providerId = "esri-imagery",
+                zMin = 10,
+                zMax = 10,
+                xMin = index,
+                xMax = index,
+                yMin = 2,
+                yMax = 2,
+                approvedBulk = false,
+                isPrefetch = false,
+            )
+            assertTrue(outcome is PlanOutcome.Planned)
+        }
+        assertEquals(PACK_STORE_CAPACITY, target.packs().size)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1000,
+            xMax = 1000,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        )
+        assertTrue(outcome is PlanOutcome.Refused)
+        assertTrue((outcome as PlanOutcome.Refused).reason.startsWith("pack store full"))
+    }
+
+    @Test
+    fun insufficientDiskSpaceRefusesPlan() {
+        // P30/B10: a 1-tile plan needs PLANNING_BYTES_PER_TILE free; 1 KiB
+        // is not enough, and the refusal names the shortfall.
+        val dir = tempDir()
+        val target = OfflineStore(directoryProvider = { dir }, freeBytesProvider = { 1_024L })
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 1,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        )
+        assertTrue(outcome is PlanOutcome.Refused)
+        assertTrue((outcome as PlanOutcome.Refused).reason.startsWith("disk space"))
+    }
+
+    @Test
+    fun ampleDiskSpacePlans() {
+        val dir = tempDir()
+        val target = OfflineStore(directoryProvider = { dir }, freeBytesProvider = { Long.MAX_VALUE })
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 1,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        )
+        assertTrue(outcome is PlanOutcome.Planned)
+    }
+
+    @Test
     fun localBundleBlocked() {
         val target = store(tempDir())
         val outcome = target.plan(

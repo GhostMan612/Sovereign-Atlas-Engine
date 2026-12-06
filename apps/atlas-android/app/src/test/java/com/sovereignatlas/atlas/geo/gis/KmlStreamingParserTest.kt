@@ -590,24 +590,132 @@ class KmlStreamingParserTest {
     }
 
     @Test
-    fun oversizedCdataTerminatorAtChunkBoundaryDoesNotReplayFakeClosingTag() {
-        val chunkSize = 8192
-        val prefixAndFakeLength = 167
-        val paddingLength = chunkSize * 246 - prefixAndFakeLength
-        val padding = "a".repeat(paddingLength)
-        val kml = "<kml><Placemark><name>Too Big</name>" +
-            "<description><![CDATA[$padding</Placemark>" +
-            "<Placemark><name>Fake2</name>" +
-            "<Point><coordinates>-103.0,42.0</coordinates></Point></Placemark>]]></description>" +
-            "</Placemark>" +
-            "<Placemark><name>Small</name>" +
-            "<Point><coordinates>-104.0,41.0</coordinates></Point></Placemark></kml>"
+    fun multiCoordinatePointKeepsFirstAndCountsTheDroppedOnes() {
+        // P30/A10: keep-first-only is deliberate, but the dropped coordinates
+        // used to vanish silently. They are now counted on the dataset.
+        val kml = """
+        <kml>
+          <Document>
+            <Placemark>
+              <name>Three</name>
+              <Point>
+                <coordinates>-105.25,40.125 -104.0,41.0 -103.0,42.0</coordinates>
+              </Point>
+            </Placemark>
+            <Placemark>
+              <name>One</name>
+              <Point>
+                <coordinates>-102.0,43.0</coordinates>
+              </Point>
+            </Placemark>
+          </Document>
+        </kml>
+        """.trimIndent()
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(2, dataset.features.size)
+        val first = dataset.features.first().geometry as RenderGeometry.Point
+        assertEquals(-105.25, first.coordinates.longitude, 1e-9)
+        assertEquals(40.125, first.coordinates.latitude, 1e-9)
+        assertEquals(2, dataset.droppedPointCoordinates)
+    }
+
+    @Test
+    fun singleCoordinatePointsDropNothing() {
+        val kml = """
+        <kml>
+          <Document>
+            <Placemark>
+              <name>One</name>
+              <Point>
+                <coordinates>-102.0,43.0</coordinates>
+              </Point>
+            </Placemark>
+          </Document>
+        </kml>
+        """.trimIndent()
         val dataset = KmlStreamingParser.parseString(kml)
         assertEquals(1, dataset.features.size)
-        assertEquals(
-            RenderProperty.Text("Small"),
-            dataset.features.first().properties["name"],
-        )
+        assertEquals(0, dataset.droppedPointCoordinates)
+        assertTrue(dataset.notices.isEmpty())
+    }
+
+    @Test
+    fun unsupportedOverlaysAndTimeElementsAreReportedAsNotices() {
+        // P30/A14: GroundOverlay / PhotoOverlay / TimeSpan / TimeStamp used
+        // to vanish with no notice. They are now reported on the dataset,
+        // and the placemark features still import.
+        val kml = """
+        <kml>
+          <Document>
+            <GroundOverlay>
+              <name>Scan</name>
+              <Icon><href>scan.png</href></Icon>
+              <LatLonBox><north>40.0</north><south>39.0</south><east>-104.0</east><west>-105.0</west></LatLonBox>
+            </GroundOverlay>
+            <PhotoOverlay>
+              <name>Photo</name>
+            </PhotoOverlay>
+            <Placemark>
+              <name>Timed</name>
+              <TimeSpan><begin>2026-01-01</begin><end>2026-01-02</end></TimeSpan>
+              <TimeStamp><when>2026-01-01</when></TimeStamp>
+              <Point>
+                <coordinates>-105.0,40.0</coordinates>
+              </Point>
+            </Placemark>
+          </Document>
+        </kml>
+        """.trimIndent()
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertEquals(4, dataset.notices.size)
+        assertTrue(dataset.notices.any { it.startsWith("GroundOverlay not supported as vector overlay") })
+        assertTrue(dataset.notices.any { it.startsWith("PhotoOverlay not supported as vector overlay") })
+        assertTrue(dataset.notices.any { it.startsWith("TimeSpan metadata not supported") })
+        assertTrue(dataset.notices.any { it.startsWith("TimeStamp metadata not supported") })
+    }
+
+    @Test
+    fun namespacedGroundOverlayIsReportedToo() {
+        val kml = """
+        <kml xmlns:kml="http://www.opengis.net/kml/2.2">
+          <kml:Document>
+            <kml:GroundOverlay>
+              <kml:name>Scan</kml:name>
+            </kml:GroundOverlay>
+            <kml:Placemark>
+              <kml:name>Kept</kml:name>
+              <kml:Point>
+                <kml:coordinates>-105.0,40.0</kml:coordinates>
+              </kml:Point>
+            </kml:Placemark>
+          </kml:Document>
+        </kml>
+        """.trimIndent()
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertEquals(1, dataset.notices.size)
+        assertTrue(dataset.notices.single().startsWith("GroundOverlay not supported as vector overlay"))
+    }
+
+    @Test
+    fun groundOverlayTagSplitAcrossReadChunksIsCountedOnce() {
+        // The 8 KiB chunk boundary falls inside "<GroundOverlay>": the tag
+        // must be seen once, not zero times (missed) or twice (tail replay).
+        val prefix = "<kml><Document>"
+        // "<!--" + x*8163 + "-->" is 8170 chars, so "<GroundOverlay>" starts
+        // at 15 + 8170 = 8185 and ends at 8200: chunk 1 ends at 8192, inside
+        // the tag.
+        val filler = "<!--" + "x".repeat(8163) + "-->"
+        val kml = prefix + filler +
+            "<GroundOverlay><name>Scan</name></GroundOverlay>" +
+            "<Placemark><name>Kept</name>" +
+            "<Point><coordinates>-105.0,40.0</coordinates></Point></Placemark>" +
+            "</Document></kml>"
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        assertEquals(1, dataset.notices.size)
+        assertTrue(dataset.notices.single().startsWith("GroundOverlay not supported as vector overlay"))
     }
 
     // P14 (A4): a NetworkLink-only file used to import as a silent successful

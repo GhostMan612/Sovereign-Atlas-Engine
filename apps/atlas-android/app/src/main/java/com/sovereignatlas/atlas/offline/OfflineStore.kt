@@ -19,6 +19,16 @@ sealed interface PlanOutcome {
 class OfflineStore(
     private val directoryProvider: () -> File,
     private val clockEpoch: () -> Long = { System.currentTimeMillis() / 1000L },
+    /**
+     * P30/B10: free bytes on the volume holding the pack store, used by [plan]
+     * to refuse a download the disk cannot plausibly hold. Defaults to the
+     * usable space of the store's parent directory ([File.usableSpace] —
+     * pure JDK, no Android API, so the offline tier stays pure). The parent
+     * is measured deliberately: the pack directory itself may not exist yet
+     * on a fresh install, and usableSpace of a non-existent path is 0.
+     * Injectable for tests.
+     */
+    private val freeBytesProvider: () -> Long = { directoryProvider().usableSpace },
 ) {
     private val packs = LinkedHashMap<String, OfflinePackRecord>()
     private val events = ArrayList<String>()
@@ -82,6 +92,33 @@ class OfflineStore(
                 "quota: $total tiles exceeds session cap $MAX_SESSION_TILES",
             ).also {
                 log("refuse ${provider.id} quota $total")
+            }
+        }
+        // P30/B10: PACK_STORE_CAPACITY is enforced here, by refusing with a
+        // reason. Oldest-first eviction was rejected deliberately: silently
+        // deleting a user's downloaded pack to make room is data loss, and
+        // the operator must choose what goes.
+        if (packs.size >= PACK_STORE_CAPACITY) {
+            return PlanOutcome.Refused(
+                "pack store full: ${packs.size} packs at capacity $PACK_STORE_CAPACITY — " +
+                    "remove a pack before planning another",
+            ).also {
+                log("refuse ${provider.id} pack-store-full ${packs.size}")
+            }
+        }
+        // P30/B10: free-space check before starting a download. The estimate
+        // is PLANNING_BYTES_PER_TILE per tile (see OfflinePacks.kt); a
+        // negative/unknown usable-space reading (e.g. the directory is not
+        // yet on a mounted volume) refuses rather than starting a download
+        // that cannot complete.
+        val estimatedBytes = total.toLong() * PLANNING_BYTES_PER_TILE
+        val freeBytes = runCatching { freeBytesProvider() }.getOrNull() ?: -1L
+        if (freeBytes < estimatedBytes) {
+            return PlanOutcome.Refused(
+                "disk space: estimated ${formatBytes(estimatedBytes)} for $total tiles, " +
+                    "only ${formatBytes(freeBytes.coerceAtLeast(0L))} free",
+            ).also {
+                log("refuse ${provider.id} disk-space $freeBytes < $estimatedBytes")
             }
         }
         packSequence += 1

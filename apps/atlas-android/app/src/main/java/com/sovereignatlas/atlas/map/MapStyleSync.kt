@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.util.Log
 import com.sovereignatlas.atlas.AtlasServices
 import com.sovereignatlas.atlas.geo.gis.GisDataset
+import com.sovereignatlas.atlas.geo.render.RenderGeometry
 import com.sovereignatlas.atlas.geo.AtlasAngles
 import com.sovereignatlas.atlas.camera.AtlasCameraState
 import com.sovereignatlas.atlas.core.SanbornBlueprint
@@ -31,6 +32,7 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterDemSource
 import org.maplibre.android.style.sources.RasterSource
@@ -204,6 +206,11 @@ fun applyCameraIntent(map: MapLibreMap, intent: AtlasCameraState) {
                 .target(LatLng(intent.center.latitude, intent.center.longitude))
                 .zoom(intent.zoom)
                 .bearing(intent.bearing)
+                // P30/C14: pitch was silently dropped — a follow/startup
+                // intent never reset tilt, so the map kept whatever tilt the
+                // last gesture left behind. AtlasCameraState validates pitch
+                // to [0, 85], which is the range CameraPosition accepts.
+                .tilt(intent.pitch)
                 .build(),
         ),
     )
@@ -767,17 +774,50 @@ fun syncUserGisLayers(style: Style, datasets: List<GisDataset>) {
         val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}$oldId"
         val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}$oldId"
         val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}$oldId"
+        val clusterCircleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}$oldId-cluster"
         val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}$oldId"
         if (style.getLayer(fillId) != null) style.removeLayer(fillId)
         if (style.getLayer(lineId) != null) style.removeLayer(lineId)
         if (style.getLayer(circleId) != null) style.removeLayer(circleId)
+        if (style.getLayer(clusterCircleId) != null) style.removeLayer(clusterCircleId)
         if (style.getSource(sourceId) != null) style.removeSource(sourceId)
+        gisClusterEnabled.remove(oldId)
     }
 
     for (dataset in datasets) {
         val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}${dataset.id}"
+        val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}"
+        val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}"
+        val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}"
+        val clusterCircleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}-cluster"
+
+        // P30/C17: clustering is decided when the source is (re)created.
+        // GeoJsonOptions are fixed at construction, so when a dataset grows
+        // past (or shrinks below) the threshold the source and its layers
+        // are dropped and rebuilt with the other shape.
+        val wantsCluster = dataset.features.count { it.geometry is RenderGeometry.Point } >=
+            GIS_CLUSTER_POINT_THRESHOLD
+        if (style.getSource(sourceId) != null && gisClusterEnabled[dataset.id] != wantsCluster) {
+            if (style.getLayer(fillId) != null) style.removeLayer(fillId)
+            if (style.getLayer(lineId) != null) style.removeLayer(lineId)
+            if (style.getLayer(circleId) != null) style.removeLayer(circleId)
+            if (style.getLayer(clusterCircleId) != null) style.removeLayer(clusterCircleId)
+            style.removeSource(sourceId)
+        }
+
         if (style.getSource(sourceId) == null) {
-            style.addSource(GeoJsonSource(sourceId))
+            val options = if (wantsCluster) {
+                GeoJsonOptions()
+                    .withCluster(true)
+                    .withClusterMaxZoom(GIS_CLUSTER_MAX_ZOOM)
+                    .withClusterRadius(GIS_CLUSTER_RADIUS_PX)
+            } else {
+                null
+            }
+            style.addSource(
+                if (options != null) GeoJsonSource(sourceId, options) else GeoJsonSource(sourceId),
+            )
+            gisClusterEnabled[dataset.id] = wantsCluster
         }
     }
 
@@ -797,19 +837,32 @@ fun syncUserGisLayers(style: Style, datasets: List<GisDataset>) {
             val fillId = "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}"
             val lineId = "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}"
             val circleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}"
+            val clusterCircleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}-cluster"
             if (style.getLayer(fillId) != null) style.removeLayer(fillId)
             if (style.getLayer(lineId) != null) style.removeLayer(lineId)
             if (style.getLayer(circleId) != null) style.removeLayer(circleId)
+            if (style.getLayer(clusterCircleId) != null) style.removeLayer(clusterCircleId)
         }
         val layersById = datasets.flatMap { dataset ->
             val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}${dataset.id}"
+            // P30/C17: a clustered source splits points in two — the plain
+            // circle keeps only lone points (no point_count); clusters get
+            // their own size-stepped circle layer, installed per dataset
+            // after the grouped rebuild below.
+            val wantsCluster = dataset.features.count { it.geometry is RenderGeometry.Point } >=
+                GIS_CLUSTER_POINT_THRESHOLD
+            val circleLayer = if (wantsCluster) {
+                CircleLayer("${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}", sourceId)
+                    .withFilter(Expression.not(Expression.has("point_count")))
+            } else {
+                CircleLayer("${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}", sourceId)
+            }
             listOf(
                 "${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}" to
                     FillLayer("${AtlasLayerIds.USER_GIS_FILL_PREFIX}${dataset.id}", sourceId),
                 "${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}" to
                     LineLayer("${AtlasLayerIds.USER_GIS_LINE_PREFIX}${dataset.id}", sourceId),
-                "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}" to
-                    CircleLayer("${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}", sourceId),
+                "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}" to circleLayer,
             )
         }.toMap()
         for (layerId in orderedUserGisLayerIds(datasets.map { it.id })) {
@@ -842,4 +895,68 @@ fun syncUserGisLayers(style: Style, datasets: List<GisDataset>) {
             PropertyFactory.visibility(visibility),
         )
     }
+
+    // P30/C17: cluster layers live outside the grouped rebuild above — a
+    // dataset only has one when it crosses the point threshold. The layer
+    // is a circle, not a symbol with a count label: count bubbles need
+    // glyphs, which are not shipped (B6), so the stepped radius is what
+    // marks a cluster as a cluster. Properties are refreshed on every sync
+    // like the plain circle's; the layer is appended on top, which is where
+    // points belong.
+    for (dataset in datasets) {
+        val sourceId = "${AtlasLayerIds.USER_GIS_SOURCE_PREFIX}${dataset.id}"
+        val clusterCircleId = "${AtlasLayerIds.USER_GIS_CIRCLE_PREFIX}${dataset.id}-cluster"
+        val visibility = if (dataset.isVisible) Property.VISIBLE else Property.NONE
+        val wantsCluster = dataset.features.count { it.geometry is RenderGeometry.Point } >=
+            GIS_CLUSTER_POINT_THRESHOLD
+        if (wantsCluster) {
+            if (style.getLayer(clusterCircleId) == null) {
+                val clusterLayer = CircleLayer(clusterCircleId, sourceId)
+                    .withFilter(Expression.has("point_count"))
+                clusterLayer.setProperties(
+                    PropertyFactory.circleColor(Color.parseColor(dataset.style.pointColorHex)),
+                    PropertyFactory.circleRadius(
+                        Expression.step(
+                            Expression.get("point_count"),
+                            Expression.literal(dataset.style.pointRadiusDp),
+                            Expression.literal(10),
+                            Expression.literal(dataset.style.pointRadiusDp * 2),
+                            Expression.literal(100),
+                            Expression.literal(dataset.style.pointRadiusDp * 3),
+                        ),
+                    ),
+                    PropertyFactory.visibility(visibility),
+                )
+                style.addLayer(clusterLayer)
+            } else {
+                style.getLayer(clusterCircleId)?.setProperties(
+                    PropertyFactory.circleColor(Color.parseColor(dataset.style.pointColorHex)),
+                    PropertyFactory.visibility(visibility),
+                )
+            }
+        } else if (style.getLayer(clusterCircleId) != null) {
+            style.removeLayer(clusterCircleId)
+        }
+    }
 }
+
+/**
+ * P30/C17: GeoJSON clustering for user-GIS overlay sources. A dataset with at
+ * least this many point features gets a clustered source (clusters form up
+ * to [GIS_CLUSTER_MAX_ZOOM], 50 px radius); smaller datasets keep the plain
+ * source. Lines and polygons are never clustered by MapLibre — only points
+ * aggregate — so the threshold counts points only.
+ *
+ * The waypoint and marker sources installed by [installAtlasLayers] are
+ * deliberately NOT clustered here: waypoint taps resolve through the
+ * sink's root-id contract, and a cluster carries no waypoint id, so
+ * clustering that source would trade tap-to-select for fewer dots. If those
+ * sources ever grow dense enough to need it, the cluster decision has to
+ * live with the tap handler, not the source options.
+ */
+const val GIS_CLUSTER_POINT_THRESHOLD = 100
+const val GIS_CLUSTER_MAX_ZOOM = 14
+const val GIS_CLUSTER_RADIUS_PX = 50
+
+/** Cluster decision per user-GIS dataset id, so a threshold crossing rebuilds the source. */
+private val gisClusterEnabled = mutableMapOf<String, Boolean>()

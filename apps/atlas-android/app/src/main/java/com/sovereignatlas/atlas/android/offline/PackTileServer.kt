@@ -682,8 +682,11 @@ class PackTileServer(
         if (parts.size != 4) return null
         val z = parts[1].toIntOrNull() ?: return null
         val x = parts[2].toIntOrNull() ?: return null
-        val y = parts[3].removeSuffix(".png").toIntOrNull() ?: return null
-        if (!isTileRef(parts[1]) || !isTileRef(parts[2])) return null
+        val yText = parts[3].removeSuffix(".png")
+        val y = yText.toIntOrNull() ?: return null
+        // P30/B11: z and the y reference were never validated here (unlike
+        // mbtilesTile, which at least bounds z) — "-1.png" reached the store.
+        if (z !in 0..28 || !isTileRef(parts[1]) || !isTileRef(parts[2]) || !isTileRef(yText)) return null
         val bytes = store.tileBytes(z, x, y) ?: return null
         val mime = if (store.tileFormat() == "webp") "image/webp" else "image/png"
         return bytes to mime
@@ -702,11 +705,15 @@ class PackTileServer(
         val tileExtension = MBTILES_TILE_EXTENSIONS.firstOrNull { rawY.endsWith(it) } ?: return null
         val z = parts[1].toIntOrNull() ?: return null
         val x = parts[2].toIntOrNull() ?: return null
-        val y = rawY.removeSuffix(tileExtension).toIntOrNull() ?: return null
+        val yText = rawY.removeSuffix(tileExtension)
+        val y = yText.toIntOrNull() ?: return null
         // The pack's own declared range, not a fixed window: a z past the
         // pack's maxzoom is a 404 here and never reaches the store.
         val zoomRange = store.zoomRange(parts[0]) ?: (0..28)
-        if (z !in zoomRange || !isTileRef(parts[1]) || !isTileRef(parts[2])) return null
+        // P30/B11: the y reference was never validated — "-1.png" parsed to
+        // -1 and reached the store. isTileRef on the stripped text rejects
+        // it the same way it already rejects a bad z or x.
+        if (z !in zoomRange || !isTileRef(parts[1]) || !isTileRef(parts[2]) || !isTileRef(yText)) return null
         return store.getTile(parts[0], z, x, y)
     }
 

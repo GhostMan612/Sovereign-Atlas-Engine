@@ -64,21 +64,24 @@ private fun List<LngLat>.toClosedRing(): List<Point> {
  * mean "no issue date recorded" and 0 AD is a fact this map must not assert.
  */
 fun LandPatent.toMapLibreFeature(): Feature {
-    // The domain id is carried as a PROPERTY, not as the GeoJSON feature id. There
-    // is no Feature.fromGeometry(Geometry, String) overload to set an id directly,
-    // and the overloads that do take one require a gson JsonObject, which this
-    // mapper has no business constructing. A property survives every source
-    // serialisation path, and a tap that cannot resolve an id leaves a plainly
-    // visible parcel inert.
-    val feature = Feature.fromGeometry(geometry.toMapLibreGeometry())
-    feature.addStringProperty(ASSET_ID_PROPERTY, id)
-    feature.addStringProperty("patentNumber", patentNumber)
-    patenteeName?.let { feature.addStringProperty("patenteeName", it) }
-    issueDate?.let { feature.addStringProperty("issueDate", it) }
-    feature.addStringProperty("state", state ?: UNKNOWN_FIELD)
-    feature.addStringProperty("county", county ?: UNKNOWN_FIELD)
-    feature.addStringProperty("attribution", attribution ?: UNKNOWN_FIELD)
-    return feature
+    // The domain id goes to BOTH the GeoJSON feature id AND the property bag,
+    // matching MapLibreFeatureSink.toMapLibre. The earlier comment claimed
+    // there is no Feature.fromGeometry(Geometry, String) overload — that is
+    // wrong: the three-arg fromGeometry(geometry, properties, id) overload
+    // exists (the sink uses it), and a tap that only has the property
+    // fallback is exactly the single-channel failure the sink's dual-channel
+    // contract exists to prevent. Patents still travel through replaceRaw
+    // (their mapper is not pure types yet); the root id now travels with
+    // them, so domainAssetId() resolves root-first like every other feature.
+    val properties = com.google.gson.JsonObject()
+    properties.addProperty(ASSET_ID_PROPERTY, id)
+    properties.addProperty("patentNumber", patentNumber)
+    patenteeName?.let { properties.addProperty("patenteeName", it) }
+    issueDate?.let { properties.addProperty("issueDate", it) }
+    properties.addProperty("state", state ?: UNKNOWN_FIELD)
+    properties.addProperty("county", county ?: UNKNOWN_FIELD)
+    properties.addProperty("attribution", attribution ?: UNKNOWN_FIELD)
+    return Feature.fromGeometry(geometry.toMapLibreGeometry(), properties, id)
 }
 
 private const val UNKNOWN_FIELD = "Unknown"

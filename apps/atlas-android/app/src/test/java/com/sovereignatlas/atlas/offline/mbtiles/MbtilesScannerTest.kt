@@ -20,11 +20,25 @@ import org.junit.Test
 
 private class FakeMetadataReader(
     private val fn: (File) -> Pair<String, String>? = { it.name to "" },
+    private val allFn: (File) -> Map<String, String>? = { file ->
+        fn(file)?.let { (name, description) ->
+            buildMap {
+                if (name.isNotEmpty()) put("name", name)
+                if (description.isNotEmpty()) put("description", description)
+                put("format", "png")
+            }
+        }
+    },
 ) : MetadataReader {
     var reads: Int = 0
     override fun read(file: File): Pair<String, String>? {
         reads += 1
         return fn(file)
+    }
+
+    override fun readAll(file: File): Map<String, String>? {
+        reads += 1
+        return allFn(file)
     }
 }
 
@@ -40,7 +54,7 @@ final class MbtilesScannerTest {
     @Test
     fun metadataMapsIntoDomain() = runBlocking {
         val dir = dirWith("survey.mbtiles")
-        val reader = FakeMetadataReader { "Old Survey" to "1870 plat" }
+        val reader = FakeMetadataReader(fn = { "Old Survey" to "1870 plat" })
         val packs = DefaultMbtilesScanner({ dir }, reader).scanPacks()
         assertEquals(1, packs.size)
         assertEquals("survey.mbtiles", packs[0].packId)
@@ -49,18 +63,54 @@ final class MbtilesScannerTest {
     }
 
     @Test
-    fun unreadableMetadataFallsBackToFileName() = runBlocking {
+    fun unreadableMetadataIsSkippedNotListed() = runBlocking {
+        // P30/B13: this test used to pin the buggy behaviour (a broken pack
+        // listed under its filename). A non-SQLite file, a missing metadata
+        // table, or a corrupt DB is now skipped, not listed — a broken file
+        // must not appear as a selectable pack that only fails as per-tile
+        // 404s later.
         val dir = dirWith("broken.mbtiles")
-        val packs = DefaultMbtilesScanner({ dir }, FakeMetadataReader { null }).scanPacks()
+        val skipped = mutableListOf<String>()
+        val packs = DefaultMbtilesScanner(
+            { dir },
+            FakeMetadataReader { null },
+            onSkipped = { file, _ -> skipped += file.name },
+        ).scanPacks()
+        assertTrue(packs.isEmpty())
+        assertEquals(listOf("broken.mbtiles"), skipped)
+    }
+
+    @Test
+    fun metadataWithoutFormatIsSkipped() = runBlocking {
+        // A readable metadata table that declares no format is not a
+        // servable pack either.
+        val dir = dirWith("noformat.mbtiles")
+        val reader = FakeMetadataReader(allFn = { mapOf("name" to "No Format") })
+        val packs = DefaultMbtilesScanner({ dir }, reader).scanPacks()
+        assertTrue(packs.isEmpty())
+    }
+
+    @Test
+    fun skippedPacksAreReportedWithAReason() = runBlocking {
+        val dir = dirWith("good.mbtiles", "broken.mbtiles")
+        val reasons = mutableMapOf<String, String>()
+        val reader = FakeMetadataReader(
+            fn = { file -> if (file.name == "broken.mbtiles") null else file.name to "" },
+        )
+        val packs = DefaultMbtilesScanner(
+            { dir },
+            reader,
+            onSkipped = { file, reason -> reasons[file.name] = reason },
+        ).scanPacks()
         assertEquals(1, packs.size)
-        assertEquals("broken.mbtiles", packs[0].name)
-        assertEquals("", packs[0].description)
+        assertEquals("good.mbtiles", packs[0].packId)
+        assertEquals(mapOf("broken.mbtiles" to "metadata unreadable"), reasons)
     }
 
     @Test
     fun blankMetadataNameFallsBackToFileName() = runBlocking {
         val dir = dirWith("blank.mbtiles")
-        val packs = DefaultMbtilesScanner({ dir }, FakeMetadataReader { "" to "desc" }).scanPacks()
+        val packs = DefaultMbtilesScanner({ dir }, FakeMetadataReader(fn = { "" to "desc" })).scanPacks()
         assertEquals("blank.mbtiles", packs[0].name)
         assertEquals("desc", packs[0].description)
     }

@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas.android.offline
 
 import com.sovereignatlas.atlas.offline.BASEMAP_SESSION_TILES
+import com.sovereignatlas.atlas.offline.DemTileStore
 import com.sovereignatlas.atlas.offline.MbtilesTile
 import com.sovereignatlas.atlas.offline.MbtilesTileSource
 import com.sovereignatlas.atlas.offline.TileBucket
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -271,6 +273,60 @@ final class PackTileServerTest {
         } finally {
             server.stop()
         }
+    }
+
+    @Test
+    fun mbtilesNegativeYIs404WithoutStoreCall() {
+        // P30/B11: "-1.png" used to parse to -1 and reach the store; the y
+        // reference was the one coordinate never validated.
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") }
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val (code, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/-1.png")
+            assertEquals(404, code)
+            assertTrue(fake.seen.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun demNegativeYAndOutOfRangeZAre404WithoutStoreCall() {
+        // P30/B11: demStoreTile validated neither y nor z (mbtilesTile at
+        // least bounded z to 0..28).
+        val seen = mutableListOf<String>()
+        val dem = object : DemTileStore {
+            override fun tileBytes(z: Int, x: Int, y: Int): ByteArray? {
+                seen += "$z/$x/$y"
+                return byteArrayOf(1, 2, 3)
+            }
+
+            override fun tileFormat(): String = "png"
+        }
+        val server = PackTileServer(packsDir = { seededDir() })
+        server.demStore = dem
+        val port = server.start()
+        try {
+            assertEquals(404, get("http://127.0.0.1:$port/dem/10/1/-1.png").first)
+            assertEquals(404, get("http://127.0.0.1:$port/dem/29/1/2.png").first)
+            assertEquals(404, get("http://127.0.0.1:$port/dem/10/1/zz.png").first)
+            assertTrue(seen.isEmpty())
+            val (code, body) = get("http://127.0.0.1:$port/dem/10/1/2.png")
+            assertEquals(200, code)
+            assertTrue(body.contentEquals(byteArrayOf(1, 2, 3)))
+            assertEquals(listOf("10/1/2"), seen)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun xyzToTmsYRejectsOutOfRangeZoom() {
+        // P30/B11: 1 shl 31 overflows negative; a negative z wraps.
+        assertThrows(IllegalArgumentException::class.java) { xyzToTmsY(31, 0) }
+        assertThrows(IllegalArgumentException::class.java) { xyzToTmsY(-1, 0) }
+        assertEquals(0, xyzToTmsY(30, (1 shl 30) - 1))
     }
 
     @Test
