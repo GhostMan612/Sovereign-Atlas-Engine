@@ -48,8 +48,24 @@ interface LocalTileServer {
      *
      * The template keeps `{z}/{x}/{y}` unexpanded: MapLibre substitutes them per
      * tile, so a caller must not pre-fill them.
+     *
+     * The extension follows the pack's `format` metadata (audit B8): `.pbf`
+     * for a vector pack, `.png` otherwise (including when the format cannot
+     * be determined, e.g. a downloaded raster pack with no `.mbtiles` file).
+     * The extension is what tells MapLibre which decoder to use, so a
+     * vector pack served under `.png` would hand PBF bytes to a raster
+     * consumer and render blank.
      */
     fun tileUrl(packId: String): String?
+
+    /**
+     * Declared vector layer ids for a pack, from its `vector_layers`
+     * metadata, in declared order; empty when the pack declares none or the
+     * server cannot determine them. The layer manager uses this to build one
+     * fill/line layer per id when the pack is vector (audit B8); raster
+     * packs ignore it.
+     */
+    fun vectorLayerIds(packId: String): List<String> = emptyList()
 
     /** Loopback URL template for DEM tiles, or null when not bound. */
     fun demTileUrl(): String?

@@ -199,8 +199,23 @@ class PackTileServer(
     override fun tileUrl(packId: String): String? {
         val bound = port()
         if (bound <= 0) return null
-        return "http://127.0.0.1:$bound/$packId/{z}/{x}/{y}.png"
+        // A vector pack's tiles are PBF, not PNG: the extension in the
+        // template is what tells MapLibre which decoder to use (B8). The
+        // server already serves either extension from the same store
+        // (mbtilesTile accepts both), so only the template used to lie.
+        // Unknown format keeps the legacy `.png` — that is the downloaded
+        // raster-pack path, which has no `.mbtiles` file for the store to read.
+        val extension =
+            if (mbtilesStore?.packFormat(packId)?.equals("pbf", ignoreCase = true) == true) {
+                ".pbf"
+            } else {
+                ".png"
+            }
+        return "http://127.0.0.1:$bound/$packId/{z}/{x}/{y}$extension"
     }
+
+    override fun vectorLayerIds(packId: String): List<String> =
+        mbtilesStore?.vectorLayerIds(packId) ?: emptyList()
 
     override fun demTileUrl(): String? {
         val bound = port()
