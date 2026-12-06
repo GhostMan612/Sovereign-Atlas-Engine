@@ -54,6 +54,14 @@ object KmlStreamingParser {
     ): GisDataset {
         val features = ArrayList<GisFeature>()
         var vertexCount = 0
+        // A5: truncation accounting. skippedVertices / skippedPlacemarks count
+        // only what this parser observed being dropped (a geometry that would
+        // exceed the remaining budget, a geometry truncated inside its own
+        // coordinate list, an oversized placemark). When the cap stops the
+        // stream mid-file the unread tail is never counted; `truncated` is
+        // set from !endOfInput in that case, so the counts are lower bounds.
+        var skippedVertices = 0
+        var skippedPlacemarks = 0
         val buffer = StringBuilder()
         val chunk = CharArray(READ_CHUNK_SIZE)
         var endOfInput = false
@@ -87,18 +95,27 @@ object KmlStreamingParser {
             while (vertexCount < MAX_VERTICES) {
                 val extraction = extractNextPlacemarkBlock(buffer, endOfInput)
                 if (extraction.oversized) {
+                    skippedPlacemarks += 1
                     skipContext = extraction.skipContext
                     skipTail = extraction.skipTail
                     buffer.setLength(0)
                     break
                 }
                 val block = extraction.block ?: break
-                if (block.length > MAX_PLACEMARK_CHARS) continue
+                if (block.length > MAX_PLACEMARK_CHARS) {
+                    skippedPlacemarks += 1
+                    continue
+                }
                 val placemark = parsePlacemarkBlock(block, features.size, MAX_VERTICES - vertexCount)
+                val featuresBeforePlacemark = features.size
+                var placemarkSkippedVertices = placemark.skippedVertices
                 for (geometry in placemark.geometries) {
                     val geometryVertices = geometry.allCoordinates().size
                     if (geometryVertices == 0) continue
-                    if (vertexCount + geometryVertices > MAX_VERTICES) continue
+                    if (vertexCount + geometryVertices > MAX_VERTICES) {
+                        placemarkSkippedVertices += geometryVertices
+                        continue
+                    }
                     features.add(
                         GisFeature(
                             id = "kml-feature-${features.size}",
@@ -108,11 +125,18 @@ object KmlStreamingParser {
                     )
                     vertexCount += geometryVertices
                 }
+                if (features.size == featuresBeforePlacemark && placemarkSkippedVertices > 0) {
+                    skippedPlacemarks += 1
+                }
+                skippedVertices += placemarkSkippedVertices
             }
             if (!endOfInput) {
                 discardBeforePlacemarkStart(buffer)
             }
         }
+        // Truncated when anything was observed dropped, or when the loop
+        // stopped early at the cap with input still unread.
+        val truncated = skippedPlacemarks > 0 || skippedVertices > 0 || !endOfInput
         return GisDataset(
             id = datasetId,
             name = datasetName,
@@ -121,6 +145,9 @@ object KmlStreamingParser {
             featureCount = features.size,
             features = features,
             sourcePathOrUri = sourcePathOrUri,
+            truncated = truncated,
+            skippedVertices = skippedVertices,
+            skippedPlacemarks = skippedPlacemarks,
         )
     }
 
@@ -464,6 +491,16 @@ object KmlStreamingParser {
     private class ParsedPlacemark(
         val properties: Map<String, RenderProperty>,
         val geometries: List<RenderGeometry>,
+        // Vertices observed dropped inside this placemark because the
+        // remaining vertex budget could not hold the geometry whole (A5).
+        val skippedVertices: Int = 0,
+    )
+
+    // Geometries kept from a placemark plus the vertices observed dropped
+    // inside it because the remaining budget could not hold them (A5).
+    private class ParsedGeometries(
+        val geometries: List<RenderGeometry>,
+        val skippedVertices: Int = 0,
     )
 
     private fun parsePlacemarkBlock(block: String, baseFeatureCount: Int, vertexBudget: Int): ParsedPlacemark {
@@ -486,7 +523,8 @@ object KmlStreamingParser {
             searchFrom = dataElement.end
             if (searchFrom >= block.length) break
         }
-        return ParsedPlacemark(properties, parseGeometries(block, vertexBudget, 0))
+        val parsedGeometries = parseGeometries(block, vertexBudget, 0)
+        return ParsedPlacemark(properties, parsedGeometries.geometries, parsedGeometries.skippedVertices)
     }
 
     private fun attributeValue(text: String, elementStart: Int, attributeName: String): String? {
@@ -526,10 +564,11 @@ object KmlStreamingParser {
         }
     }
 
-    private fun parseGeometries(block: String, budget: Int, depth: Int): List<RenderGeometry> {
-        if (depth > MAX_GEOMETRY_NESTING || budget <= 0) return emptyList()
+    private fun parseGeometries(block: String, budget: Int, depth: Int): ParsedGeometries {
+        if (depth > MAX_GEOMETRY_NESTING || budget <= 0) return ParsedGeometries(emptyList())
         val geometries = ArrayList<RenderGeometry>()
         var used = 0
+        var skippedVertices = 0
         var index = 0
         while (index < block.length && used < budget) {
             val next = findNextGeometry(block, index) ?: break
@@ -538,22 +577,25 @@ object KmlStreamingParser {
                 "MultiGeometry" -> {
                     val innerText = if (element.selfClosing) "" else block.substring(element.contentStart, element.closingStart)
                     val inner = parseGeometries(innerText, budget - used, depth + 1)
-                    if (inner.size > 1 && inner.all { it is RenderGeometry.Polygon }) {
+                    if (inner.geometries.size > 1 && inner.geometries.all { it is RenderGeometry.Polygon }) {
                         geometries.add(
                             RenderGeometry.MultiPolygon(
-                                inner.map { (it as RenderGeometry.Polygon).coordinates },
+                                inner.geometries.map { (it as RenderGeometry.Polygon).coordinates },
                             ),
                         )
                     } else {
-                        geometries.addAll(inner)
+                        geometries.addAll(inner.geometries)
                     }
-                    used += inner.sumOf { it.allCoordinates().size }
+                    used += inner.geometries.sumOf { it.allCoordinates().size }
+                    skippedVertices += inner.skippedVertices
                 }
                 "Polygon" -> {
-                    val polygon = parsePolygon(block.substring(element.start, element.end), budget - used)
-                    if (polygon != null) {
-                        geometries.add(polygon)
-                        used += polygon.allCoordinates().size
+                    val parsed = parsePolygon(block.substring(element.start, element.end), budget - used)
+                    if (parsed.polygon != null) {
+                        geometries.add(parsed.polygon)
+                        used += parsed.polygon.allCoordinates().size
+                    } else {
+                        skippedVertices += parsed.skippedVertices
                     }
                 }
                 "LineString" -> {
@@ -566,6 +608,8 @@ object KmlStreamingParser {
                             geometries.add(RenderGeometry.Point(result.points.first()))
                             used += 1
                         }
+                    } else {
+                        skippedVertices += result.points.size + result.droppedVertices
                     }
                 }
                 "Point" -> {
@@ -573,13 +617,15 @@ object KmlStreamingParser {
                     if (!result.truncated && result.points.isNotEmpty()) {
                         geometries.add(RenderGeometry.Point(result.points.first()))
                         used += 1
+                    } else if (result.truncated) {
+                        skippedVertices += result.points.size + result.droppedVertices
                     }
                 }
             }
             index = element.end
             if (index <= next.first) break
         }
-        return geometries
+        return ParsedGeometries(geometries, skippedVertices)
     }
 
     private fun findNextGeometry(block: String, fromIndex: Int): Pair<Int, String>? {
@@ -593,20 +639,32 @@ object KmlStreamingParser {
         }
     }
 
-    private fun parsePolygon(elementText: String, budget: Int): RenderGeometry.Polygon? {
-        if (budget <= 0) return null
+    // A polygon dropped whole because a ring exceeded the remaining budget,
+    // with the vertices observed in the rings parsed before the drop (A5).
+    // On success skippedVertices is 0.
+    private class ParsedPolygon(
+        val polygon: RenderGeometry.Polygon?,
+        val skippedVertices: Int = 0,
+    )
+
+    private fun parsePolygon(elementText: String, budget: Int): ParsedPolygon {
+        if (budget <= 0) return ParsedPolygon(null)
         val outerElement = extractElement(elementText, "outerBoundaryIs", 0)
         if (outerElement != null) {
             val outerResult = extractCoordinates(elementText.substring(outerElement.start, outerElement.end), budget)
-            if (outerResult.truncated || outerResult.points.isEmpty()) return null
+            if (outerResult.truncated || outerResult.points.isEmpty()) {
+                return ParsedPolygon(null, outerResult.points.size + outerResult.droppedVertices)
+            }
             val rings = ArrayList<List<LngLat>>()
             rings.add(ensureClosed(outerResult.points))
             var used = outerResult.points.size
+            var parsedVertices = outerResult.points.size + outerResult.droppedVertices
             var searchFrom = outerElement.end
             while (true) {
                 val innerElement = extractElement(elementText, "innerBoundaryIs", searchFrom) ?: break
                 val innerResult = extractCoordinates(elementText.substring(innerElement.start, innerElement.end), budget - used)
-                if (innerResult.truncated) return null
+                parsedVertices += innerResult.points.size + innerResult.droppedVertices
+                if (innerResult.truncated) return ParsedPolygon(null, parsedVertices)
                 if (innerResult.points.isNotEmpty()) {
                     rings.add(ensureClosed(innerResult.points))
                     used += innerResult.points.size
@@ -614,16 +672,20 @@ object KmlStreamingParser {
                 searchFrom = innerElement.end
                 if (searchFrom >= elementText.length) break
             }
-            return RenderGeometry.Polygon(rings)
+            return ParsedPolygon(RenderGeometry.Polygon(rings))
         }
         val result = extractCoordinates(elementText, budget)
-        if (result.truncated || result.points.isEmpty()) return null
-        return RenderGeometry.Polygon(listOf(ensureClosed(result.points)))
+        if (result.truncated || result.points.isEmpty()) {
+            return ParsedPolygon(null, result.points.size + result.droppedVertices)
+        }
+        return ParsedPolygon(RenderGeometry.Polygon(listOf(ensureClosed(result.points))))
     }
 
     private class CoordinatesResult(
         val points: List<LngLat>,
         val truncated: Boolean,
+        // Valid coordinates observed past maxPoints (A5: the dropped count).
+        val droppedVertices: Int = 0,
     )
 
     private fun extractCoordinates(text: String, maxPoints: Int): CoordinatesResult {
@@ -632,6 +694,7 @@ object KmlStreamingParser {
         val tokens = raw.split("\\s+".toRegex())
         val points = ArrayList<LngLat>(minOf(tokens.size, maxPoints))
         var truncated = false
+        var droppedVertices = 0
         for (token in tokens) {
             val parts = token.split(",")
             if (parts.size >= 2) {
@@ -643,12 +706,13 @@ object KmlStreamingParser {
                             points.add(LngLat(lon, lat))
                         } else {
                             truncated = true
+                            droppedVertices += 1
                         }
                     }
                 }
             }
         }
-        return CoordinatesResult(points, truncated)
+        return CoordinatesResult(points, truncated, droppedVertices)
     }
 
     private fun ensureClosed(ring: List<LngLat>): List<LngLat> {

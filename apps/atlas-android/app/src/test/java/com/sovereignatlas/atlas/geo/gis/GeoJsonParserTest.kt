@@ -8,6 +8,7 @@ package com.sovereignatlas.atlas.geo.gis
 import com.sovereignatlas.atlas.geo.render.RenderGeometry
 import com.sovereignatlas.atlas.geo.render.RenderProperty
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,5 +136,49 @@ class GeoJsonParserTest {
         val dataset = GeoJsonParser.parse(invalidJson)
         assertEquals(1, dataset.features.size)
         assertEquals("valid-1", dataset.features[0].id)
+    }
+
+    @Test
+    fun smallImportIsNotMarkedTruncated() {
+        val geojson = """
+        {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "id": "pt-1",
+              "geometry": { "type": "Point", "coordinates": [-105.0, 40.0] }
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        assertFalse(dataset.truncated)
+        assertEquals(0, dataset.skippedVertices)
+        assertEquals(0, dataset.skippedPlacemarks)
+    }
+
+    @Test
+    fun featureCollectionOverVertexCapReportsTruncatedWithCounts() {
+        // A5: 101 LineStrings of 1,000 vertices each = 101,000 vertices.
+        // The first 100 fill the budget exactly; the 101st is parsed and
+        // then dropped at the cap, so it counts once toward
+        // skippedPlacemarks with its 1,000 vertices in skippedVertices.
+        val featuresJson = (0 until 101).joinToString(",") { p ->
+            val coords = (0 until 1000).joinToString(",") { i ->
+                "[${-105.0 - p * 0.001 - i * 0.000001},40.0]"
+            }
+            """{"type":"Feature","id":"line-$p","geometry":{"type":"LineString","coordinates":[$coords]},"properties":{}}"""
+        }
+        val geojson = """{"type":"FeatureCollection","features":[$featuresJson]}"""
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(100, dataset.featureCount)
+        assertEquals(GeoJsonParser.MAX_VERTICES, dataset.features.sumOf { it.geometry.allCoordinates().size })
+        assertTrue(dataset.truncated)
+        assertEquals(1, dataset.skippedPlacemarks)
+        assertEquals(1000, dataset.skippedVertices)
     }
 }
