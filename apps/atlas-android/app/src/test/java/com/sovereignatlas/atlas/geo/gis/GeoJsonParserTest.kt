@@ -136,4 +136,67 @@ class GeoJsonParserTest {
         assertEquals(1, dataset.features.size)
         assertEquals("valid-1", dataset.features[0].id)
     }
+
+    @Test
+    fun pointCoordinateAltitudeBecomesElevationProperty() {
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "peak-1",
+          "properties": { "name": "Summit" },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [-105.2500, 40.1250, 1850]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        val f = dataset.features.first()
+        assertTrue(f.geometry is RenderGeometry.Point)
+        val pt = f.geometry as RenderGeometry.Point
+        assertEquals(-105.2500, pt.coordinates.longitude, 1e-4)
+        assertEquals(40.1250, pt.coordinates.latitude, 1e-4)
+        // A1: the RFC 7946 third position value is carried as elevation_m.
+        assertEquals(RenderProperty.Number(1850.0), f.properties["elevation_m"])
+        assertEquals(RenderProperty.Text("Summit"), f.properties["name"])
+    }
+
+    @Test
+    fun pointWithoutAltitudeCarriesNoElevationProperty() {
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "flat-1",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [-105.2500, 40.1250]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        assertTrue(!dataset.features.first().properties.containsKey("elevation_m"))
+    }
+
+    @Test
+    fun explicitElevationPropertyWinsOverCoordinateAltitude() {
+        val geojson = """
+        {
+          "type": "Feature",
+          "id": "survey-1",
+          "properties": { "elevation_m": 214 },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [-105.2500, 40.1250, 1850]
+          }
+        }
+        """.trimIndent()
+
+        val dataset = GeoJsonParser.parse(geojson)
+        assertEquals(1, dataset.features.size)
+        assertEquals(RenderProperty.Number(214.0), dataset.features.first().properties["elevation_m"])
+    }
 }
