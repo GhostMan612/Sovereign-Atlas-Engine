@@ -5,8 +5,10 @@
 
 package com.sovereignatlas.atlas.offline
 
+import com.sovereignatlas.atlas.field.JournalJson
 import java.io.File
 import java.nio.file.Files
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +18,21 @@ import org.junit.Test
 private fun tempDir(): File = Files.createTempDirectory("atlas-offline").toFile()
 
 private fun store(dir: File): OfflineStore = OfflineStore(directoryProvider = { dir })
+
+/** Writes a minimal `manifest.json` claiming [tileKey] has SHA-256 [hash]. */
+private fun writeManifestWithHash(packDir: File, packId: String, tileKey: String, hash: String) {
+    File(packDir, "manifest.json").writeText(
+        JournalJson.render(
+            mapOf(
+                "pack_id" to packId,
+                "provider_id" to "esri-imagery",
+                "tiles" to 1,
+                "bytes" to 2,
+                "tiles_sha256" to mapOf(tileKey to hash),
+            ),
+        ),
+    )
+}
 
 final class OfflineProvidersTest {
     @Test
@@ -429,6 +446,239 @@ final class OfflineStoreTest {
         assertEquals(1, fetches)
         assertEquals(2, (result as DownloadResult.Complete).tiles)
         assertEquals(5L, result.bytes)
+    }
+
+    @Test
+    fun downloadReDownloadsTileWhoseManifestHashMismatches() {
+        // B7: a tile whose bytes do not match the hash in manifest.json is a
+        // corrupt tile, not a complete one — it must be fetched again.
+        val dir = tempDir()
+        val target = store(dir)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 2,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        ) as PlanOutcome.Planned
+        val packDir = target.packDir(outcome.record.packId)
+        val existing = File(packDir, "10/1/2.png")
+        existing.parentFile?.mkdirs()
+        existing.writeBytes(byteArrayOf(9, 9))
+        // The manifest claims the tile is [1, 2, 3]; the bytes on disk are not.
+        writeManifestWithHash(
+            packDir,
+            outcome.record.packId,
+            "10/1/2",
+            sha256Hex(byteArrayOf(1, 2, 3)),
+        )
+        var fetches = 0
+        val downloader = OfflineDownloader(
+            chunk = { _, _, _, _ ->
+                fetches += 1
+                byteArrayOf(1, 2, 3)
+            },
+            minIntervalMs = 0L,
+        )
+        val result = downloader.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = packDir,
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(result is DownloadResult.Complete)
+        assertEquals(2, fetches)
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(packDir, "10/1/2.png").readBytes())
+    }
+
+    @Test
+    fun downloadSkipsTileWhoseManifestHashMatches() {
+        // The counterpart: a tile whose bytes match the manifest hash is good
+        // and must not be fetched again.
+        val dir = tempDir()
+        val target = store(dir)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 2,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        ) as PlanOutcome.Planned
+        val packDir = target.packDir(outcome.record.packId)
+        val existing = File(packDir, "10/1/2.png")
+        existing.parentFile?.mkdirs()
+        existing.writeBytes(byteArrayOf(9, 9))
+        writeManifestWithHash(
+            packDir,
+            outcome.record.packId,
+            "10/1/2",
+            sha256Hex(byteArrayOf(9, 9)),
+        )
+        var fetches = 0
+        val downloader = OfflineDownloader(
+            chunk = { _, _, _, _ ->
+                fetches += 1
+                byteArrayOf(1, 2, 3)
+            },
+            minIntervalMs = 0L,
+        )
+        val result = downloader.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = packDir,
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(result is DownloadResult.Complete)
+        assertEquals(1, fetches)
+        assertEquals(5L, (result as DownloadResult.Complete).bytes)
+    }
+
+    @Test
+    fun downloadRetriesTransientFailuresThenSucceeds() {
+        // B7: one transient failure must not fail the pack. The first attempt
+        // throws (timeout shape), the second returns null (404 shape), the
+        // third succeeds.
+        val dir = tempDir()
+        val target = store(dir)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 1,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        ) as PlanOutcome.Planned
+        var attempts = 0
+        val downloader = OfflineDownloader(
+            chunk = { _, _, _, _ ->
+                attempts += 1
+                when (attempts) {
+                    1 -> throw RuntimeException("timeout")
+                    2 -> null
+                    else -> byteArrayOf(1, 2, 3)
+                }
+            },
+            minIntervalMs = 0L,
+        )
+        val result = downloader.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = target.packDir(outcome.record.packId),
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(result is DownloadResult.Complete)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun downloadFailsTileOnlyAfterMaxAttempts() {
+        val dir = tempDir()
+        val target = store(dir)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 1,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        ) as PlanOutcome.Planned
+        var attempts = 0
+        val downloader = OfflineDownloader(
+            chunk = { _, _, _, _ ->
+                attempts += 1
+                null
+            },
+            minIntervalMs = 0L,
+        )
+        val result = downloader.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = target.packDir(outcome.record.packId),
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(result is DownloadResult.Failed)
+        assertEquals(TILE_DOWNLOAD_MAX_ATTEMPTS, attempts)
+        assertTrue(
+            (result as DownloadResult.Failed).detail.contains(
+                "after $TILE_DOWNLOAD_MAX_ATTEMPTS attempts",
+            ),
+        )
+    }
+
+    @Test
+    fun downloadReDownloadsTruncatedTileOnResume() {
+        // Kill-mid-download shape: a full download writes a manifest with a
+        // hash per tile; truncating a tile afterwards must be caught on
+        // resume, re-downloaded, and leave no .tmp behind.
+        val dir = tempDir()
+        val target = store(dir)
+        val outcome = target.plan(
+            providerId = "esri-imagery",
+            zMin = 10,
+            zMax = 10,
+            xMin = 1,
+            xMax = 2,
+            yMin = 2,
+            yMax = 2,
+            approvedBulk = false,
+            isPrefetch = false,
+        ) as PlanOutcome.Planned
+        val packDir = target.packDir(outcome.record.packId)
+        val first = OfflineDownloader(
+            chunk = { _, _, _, _ -> byteArrayOf(1, 2, 3) },
+            minIntervalMs = 0L,
+        )
+        val firstResult = first.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = packDir,
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(firstResult is DownloadResult.Complete)
+        File(packDir, "10/1/2.png").writeBytes(byteArrayOf(9))
+        var fetches = 0
+        val resume = OfflineDownloader(
+            chunk = { _, _, _, _ ->
+                fetches += 1
+                byteArrayOf(1, 2, 3)
+            },
+            minIntervalMs = 0L,
+        )
+        val result = resume.download(
+            record = outcome.record,
+            descriptor = OfflineBuiltinProviders.esriImagery,
+            dir = packDir,
+            onProgress = { _, _ -> },
+            isCancelled = { false },
+        )
+        assertTrue(result is DownloadResult.Complete)
+        assertEquals(1, fetches)
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(packDir, "10/1/2.png").readBytes())
+        assertFalse(File(packDir, "10/1/2.png.tmp").exists())
+        assertFalse(File(packDir, "manifest.json.tmp").exists())
+        val manifest = JournalJson.parse(File(packDir, "manifest.json").readText()) as Map<*, *>
+        val hashes = manifest["tiles_sha256"] as Map<*, *>
+        assertEquals(sha256Hex(byteArrayOf(1, 2, 3)), hashes["10/1/2"])
+        assertEquals(sha256Hex(byteArrayOf(1, 2, 3)), hashes["10/2/2"])
     }
 
     @Test
