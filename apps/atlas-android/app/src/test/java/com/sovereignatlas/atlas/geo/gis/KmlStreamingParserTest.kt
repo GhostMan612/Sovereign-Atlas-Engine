@@ -57,6 +57,31 @@ class KmlStreamingParserTest {
         assertEquals(RenderProperty.Text("Primary Base of Operations"), feature.properties["description"])
         assertEquals(RenderProperty.Text("USFS"), feature.properties["Agency"])
         assertEquals(RenderProperty.Text("Active"), feature.properties["OperationalStatus"])
+
+        // A1: the third coordinate value (altitude) is carried as elevation_m.
+        assertEquals(RenderProperty.Number(1850.0), feature.properties["elevation_m"])
+    }
+
+    @Test
+    fun pointWithoutAltitudeCarriesNoElevationProperty() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Flat Post</name>
+            <Point>
+              <coordinates>-105.2500,40.1250</coordinates>
+            </Point>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+        val feature = dataset.features.first()
+        assertTrue(!feature.properties.containsKey("elevation_m"))
+        val pt = feature.geometry as RenderGeometry.Point
+        assertEquals(-105.2500, pt.coordinates.longitude, 1e-4)
+        assertEquals(40.1250, pt.coordinates.latitude, 1e-4)
     }
 
     @Test

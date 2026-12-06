@@ -18,6 +18,15 @@ object KmlStreamingParser {
 
     const val MAX_VERTICES = 100_000
 
+    /**
+     * Property key carrying a parsed coordinate altitude (KML third coordinate
+     * value) into the feature bag. `LngLat` has no altitude field by design, so
+     * elevation rides as a [RenderProperty.Number] instead of in the geometry.
+     * An explicit ExtendedData property of the same name wins over the parsed
+     * altitude.
+     */
+    private const val ELEVATION_PROPERTY = "elevation_m"
+
     private const val READ_CHUNK_SIZE = 8192
     private const val MAX_PLACEMARK_CHARS = 2_000_000
     private const val MAX_GEOMETRY_NESTING = 16
@@ -95,15 +104,21 @@ object KmlStreamingParser {
                 val block = extraction.block ?: break
                 if (block.length > MAX_PLACEMARK_CHARS) continue
                 val placemark = parsePlacemarkBlock(block, features.size, MAX_VERTICES - vertexCount)
-                for (geometry in placemark.geometries) {
-                    val geometryVertices = geometry.allCoordinates().size
+                for (parsed in placemark.geometries) {
+                    val geometryVertices = parsed.geometry.allCoordinates().size
                     if (geometryVertices == 0) continue
                     if (vertexCount + geometryVertices > MAX_VERTICES) continue
+                    val properties =
+                        if (parsed.elevationM != null && !placemark.properties.containsKey(ELEVATION_PROPERTY)) {
+                            placemark.properties + (ELEVATION_PROPERTY to RenderProperty.Number(parsed.elevationM))
+                        } else {
+                            placemark.properties
+                        }
                     features.add(
                         GisFeature(
                             id = "kml-feature-${features.size}",
-                            geometry = geometry,
-                            properties = placemark.properties,
+                            geometry = parsed.geometry,
+                            properties = properties,
                         ),
                     )
                     vertexCount += geometryVertices
@@ -463,7 +478,7 @@ object KmlStreamingParser {
 
     private class ParsedPlacemark(
         val properties: Map<String, RenderProperty>,
-        val geometries: List<RenderGeometry>,
+        val geometries: List<ParsedGeometry>,
     )
 
     private fun parsePlacemarkBlock(block: String, baseFeatureCount: Int, vertexBudget: Int): ParsedPlacemark {
@@ -526,9 +541,22 @@ object KmlStreamingParser {
         }
     }
 
-    private fun parseGeometries(block: String, budget: Int, depth: Int): List<RenderGeometry> {
+    /**
+     * A parsed geometry plus the elevation of its representative coordinate, if
+     * any. Only a [RenderGeometry.Point] carries one: a LineString or Polygon
+     * has one altitude per vertex, which no single property can represent, so
+     * those keep `elevationM` null and the per-vertex altitudes are dropped
+     * with the geometry as before. A single-position LineString degrades to a
+     * Point and keeps that position's altitude.
+     */
+    private class ParsedGeometry(
+        val geometry: RenderGeometry,
+        val elevationM: Double?,
+    )
+
+    private fun parseGeometries(block: String, budget: Int, depth: Int): List<ParsedGeometry> {
         if (depth > MAX_GEOMETRY_NESTING || budget <= 0) return emptyList()
-        val geometries = ArrayList<RenderGeometry>()
+        val geometries = ArrayList<ParsedGeometry>()
         var used = 0
         var index = 0
         while (index < block.length && used < budget) {
@@ -538,21 +566,24 @@ object KmlStreamingParser {
                 "MultiGeometry" -> {
                     val innerText = if (element.selfClosing) "" else block.substring(element.contentStart, element.closingStart)
                     val inner = parseGeometries(innerText, budget - used, depth + 1)
-                    if (inner.size > 1 && inner.all { it is RenderGeometry.Polygon }) {
+                    if (inner.size > 1 && inner.all { it.geometry is RenderGeometry.Polygon }) {
                         geometries.add(
-                            RenderGeometry.MultiPolygon(
-                                inner.map { (it as RenderGeometry.Polygon).coordinates },
+                            ParsedGeometry(
+                                RenderGeometry.MultiPolygon(
+                                    inner.map { (it.geometry as RenderGeometry.Polygon).coordinates },
+                                ),
+                                null,
                             ),
                         )
                     } else {
                         geometries.addAll(inner)
                     }
-                    used += inner.sumOf { it.allCoordinates().size }
+                    used += inner.sumOf { it.geometry.allCoordinates().size }
                 }
                 "Polygon" -> {
                     val polygon = parsePolygon(block.substring(element.start, element.end), budget - used)
                     if (polygon != null) {
-                        geometries.add(polygon)
+                        geometries.add(ParsedGeometry(polygon, null))
                         used += polygon.allCoordinates().size
                     }
                 }
@@ -560,10 +591,15 @@ object KmlStreamingParser {
                     val result = extractCoordinates(block.substring(element.start, element.end), budget - used)
                     if (!result.truncated) {
                         if (result.points.size >= 2) {
-                            geometries.add(RenderGeometry.LineString(result.points))
+                            geometries.add(ParsedGeometry(RenderGeometry.LineString(result.points), null))
                             used += result.points.size
                         } else if (result.points.size == 1) {
-                            geometries.add(RenderGeometry.Point(result.points.first()))
+                            geometries.add(
+                                ParsedGeometry(
+                                    RenderGeometry.Point(result.points.first()),
+                                    result.altitudes.firstOrNull(),
+                                ),
+                            )
                             used += 1
                         }
                     }
@@ -571,7 +607,12 @@ object KmlStreamingParser {
                 "Point" -> {
                     val result = extractCoordinates(block.substring(element.start, element.end), budget - used)
                     if (!result.truncated && result.points.isNotEmpty()) {
-                        geometries.add(RenderGeometry.Point(result.points.first()))
+                        geometries.add(
+                            ParsedGeometry(
+                                RenderGeometry.Point(result.points.first()),
+                                result.altitudes.firstOrNull(),
+                            ),
+                        )
                         used += 1
                     }
                 }
@@ -623,14 +664,17 @@ object KmlStreamingParser {
 
     private class CoordinatesResult(
         val points: List<LngLat>,
+        /** Altitude per point, in the same order; null where no third value was present or it did not parse. */
+        val altitudes: List<Double?>,
         val truncated: Boolean,
     )
 
     private fun extractCoordinates(text: String, maxPoints: Int): CoordinatesResult {
-        val raw = elementText(text, "coordinates") ?: return CoordinatesResult(emptyList(), false)
-        if (raw.isEmpty() || maxPoints <= 0) return CoordinatesResult(emptyList(), false)
+        val raw = elementText(text, "coordinates") ?: return CoordinatesResult(emptyList(), emptyList(), false)
+        if (raw.isEmpty() || maxPoints <= 0) return CoordinatesResult(emptyList(), emptyList(), false)
         val tokens = raw.split("\\s+".toRegex())
         val points = ArrayList<LngLat>(minOf(tokens.size, maxPoints))
+        val altitudes = ArrayList<Double?>(minOf(tokens.size, maxPoints))
         var truncated = false
         for (token in tokens) {
             val parts = token.split(",")
@@ -641,6 +685,12 @@ object KmlStreamingParser {
                     if (lon in -180.0..180.0 && lat in -90.0..90.0) {
                         if (points.size < maxPoints) {
                             points.add(LngLat(lon, lat))
+                            val altitude = if (parts.size >= 3) {
+                                parts[2].trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+                            } else {
+                                null
+                            }
+                            altitudes.add(altitude)
                         } else {
                             truncated = true
                         }
@@ -648,7 +698,7 @@ object KmlStreamingParser {
                 }
             }
         }
-        return CoordinatesResult(points, truncated)
+        return CoordinatesResult(points, altitudes, truncated)
     }
 
     private fun ensureClosed(ring: List<LngLat>): List<LngLat> {
