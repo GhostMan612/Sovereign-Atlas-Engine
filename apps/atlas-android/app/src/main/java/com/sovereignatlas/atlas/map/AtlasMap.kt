@@ -1032,6 +1032,7 @@ fun AtlasMapScreen(
                     buildMbtilesStyleJson(
                         context,
                         offline.absolutePath,
+                        demTileUrl = null,
                         vectorLayerIds = offline.vectorLayerIds,
                     )
                 } ?: if (services.tiles.demAvailable()) {
