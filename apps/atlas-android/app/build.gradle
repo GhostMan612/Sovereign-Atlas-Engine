@@ -28,6 +28,18 @@ android {
     namespace = "com.sovereignatlas.atlas"
     compileSdk = 35
 
+    // P24 (D3): pin NDK r28c. AGP 8.13.2 defaults to NDK 27.0.12077973;
+    // Google's 16 KB page-size guidance treats AGP 8.5.1+ with NDK r28+ as
+    // 16 KB-compatible by default, and r28c (28.2.13676358) is the final r28
+    // patch — also the version AGP 9.0 defaults to. This repo ships no native
+    // code of its own; the pin exists so the strip/symbol tasks and the
+    // workflow-half zipalign/.so checks run against a known 16 KB-capable
+    // toolchain, and so the prebuilt MapLibre .so alignment is verified
+    // against NDK r28+ semantics. NOTE: any CI job or laptop that runs an
+    // assemble task must have this exact NDK installed (sdkmanager
+    // "ndk;28.2.13676358"); unit-test-only jobs do not need it.
+    ndkVersion = "28.2.13676358"
+
     def versionNameOverride = (project.findProperty("ATLAS_VERSION_NAME") ?: System.getenv("ATLAS_VERSION_NAME"))?.toString()?.trim()
     def versionCodeOverrideRaw = (project.findProperty("ATLAS_VERSION_CODE") ?: System.getenv("ATLAS_VERSION_CODE"))?.toString()?.trim()
     def resolvedVersionName = (versionNameOverride != null && !versionNameOverride.isEmpty()) ? versionNameOverride : "1.0"
@@ -93,9 +105,20 @@ android {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }
+            // P24 (D2): first minified release configuration in this repo.
+            // shrinkResources requires minifyEnabled; both are on.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         candidate {
             initWith release
+            // initWith copies the release build type wholesale, so candidate
+            // inherits minifyEnabled / shrinkResources / proguardFiles above
+            // and is the shrunk release-equivalent the CI job builds
+            // (:app:assemblePlayCandidate). The contract test forbids
+            // assemble*Release in the workflow, so candidate is the only
+            // minified variant CI may build.
             signingConfig null
             matchingFallbacks = ['release']
         }
