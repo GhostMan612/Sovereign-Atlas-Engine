@@ -241,6 +241,23 @@ data class CameraState(
  */
 private const val STYLE_LOAD_TIMEOUT_MS = 30_000L
 
+/**
+ * Camera ceiling while an offline pack is the base. The pack's own
+ * TileSet.maxZoom (set from its metadata everywhere a TileSet is built) is
+ * what stops literal tile requests past the pack's maxzoom — MapLibre
+ * overzooms below it. This preference only has to leave overzoom headroom
+ * without inviting z24 requests for a low-zoom raster pack: the pack's
+ * maxzoom plus two levels, floored at 16 so a z12 pack can still be
+ * magnified, capped at 24 (the MapLibre default is 22; the online Carto
+ * path keeps the old 24.0, four levels past Carto's max of 20). With no
+ * offline pack active the online ceiling applies.
+ */
+private fun offlineMaxZoomPreference(services: AtlasServices, basePackId: String?): Double {
+    val packMaxZoom = services.maps.activeMap.value?.maxZoom
+        ?: basePackId?.let { services.offline.lookup(it)?.zMax }
+    return packMaxZoom?.let { (it + 2).coerceIn(16, 24).toDouble() } ?: 24.0
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AtlasMapScreen(
@@ -576,6 +593,9 @@ fun AtlasMapScreen(
             activityBannerLabel.value = null
         }
         onFirstStyle()
+        // Re-cap the camera ceiling for the pack that is now active; a pack
+        // selected after startup otherwise keeps the ceiling from map creation.
+        map.setMaxZoomPreference(offlineMaxZoomPreference(services, basePackId.value))
         cameraState.value = CameraState(
             center = map.cameraPosition.target ?: LatLng(0.0, 0.0),
             zoom = map.cameraPosition.zoom,
@@ -604,8 +624,8 @@ fun AtlasMapScreen(
                 ensureVectorBaseTemplate(
                     style = style,
                     template = vectorUrl,
-                    minZoom = 0,
-                    maxZoom = 16,
+                    minZoom = activeVectorPack.minZoom,
+                    maxZoom = activeVectorPack.maxZoom,
                     vectorLayerIds = activeVectorPack.vectorLayerIds,
                 )
             }
@@ -698,15 +718,17 @@ fun AtlasMapScreen(
                     isCompassEnabled = false
                     isTiltGesturesEnabled = true
                 }
-                // Global camera ceiling, pinned once here. The MapLibre default is
-                // 22.0; 24.0 permits 4 levels of overzoom past the Carto source
-                // max of 20, which is 2^4 = 16x linear magnification before tiles
-                // stop being readable. The SDK hard cap is 25.5 and this stays
-                // under it, so no silent clamping occurs. This is GLOBAL, so it
-                // also governs offline MBTiles packs whose TileSet maxZoom is
-                // unset; that path is expected to request literal z24 tiles and
-                // is called out as a known follow-up in the commit message.
-                map.setMaxZoomPreference(24.0)
+                // Global camera ceiling, pinned once here and re-applied on
+                // every style load (see onStyleLoaded) so a pack selected
+                // after startup re-caps it. The MapLibre default is 22.0;
+                // 24.0 permits 4 levels of overzoom past the Carto source
+                // max of 20. With an offline pack active the ceiling drops
+                // to the pack's maxzoom plus two levels of overzoom headroom
+                // (see offlineMaxZoomPreference); the pack's TileSet.maxZoom
+                // is what actually stops literal tile requests past maxzoom.
+                // The SDK hard cap is 25.5 and this stays under it, so no
+                // silent clamping occurs.
+                map.setMaxZoomPreference(offlineMaxZoomPreference(services, basePackId.value))
                 map.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE &&
                         !hudNavGuard.value

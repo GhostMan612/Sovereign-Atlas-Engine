@@ -62,7 +62,10 @@ class AndroidOfflineMapRepository(
     private fun validateMbtiles(file: File): OfflineMap? {
         val header = ByteArray(16)
         FileInputStream(file).use { it.read(header) }
-        if (String(header, Charsets.US_ASCII) != "SQLite format 3\u0000") return null
+        if (String(header, Charsets.US_ASCII) != "SQLite format 3\u0000") {
+            Log.w("OfflineRepo", "Rejecting ${file.name}: not an SQLite database (bad header).")
+            return null
+        }
 
         var db: SQLiteDatabase? = null
         try {
@@ -71,33 +74,84 @@ class AndroidOfflineMapRepository(
                 null,
                 SQLiteDatabase.OPEN_READONLY,
             )
-            db.rawQuery("SELECT value FROM metadata WHERE name = 'format'", null).use { cursor ->
-                if (!cursor.moveToFirst()) return null
-                val format = cursor.getString(0) ?: return null
-                if (file.name.endsWith("_dem.mbtiles", ignoreCase = true)) {
-                    if (file.name.contains("terrarium", ignoreCase = true)) {
-                        Log.w("OfflineRepo", "Terrarium encoding unsupported; Mapbox Terrain-RGB required.")
-                        return null
-                    }
-                    if (format != "png" && format != "webp") return null
-                    return OfflineMap(
-                        name = file.name,
-                        absolutePath = file.absolutePath,
-                        sizeBytes = file.length(),
-                        format = format,
-                        kind = OfflineMapKind.DEM,
-                    )
+            val metadata = readMetadata(db)
+                ?: run {
+                    Log.w("OfflineRepo", "Rejecting ${file.name}: metadata table missing or unreadable.")
+                    return null
                 }
-                if (format == "pbf") {
-                    return OfflineMap(
-                        name = file.name,
-                        absolutePath = file.absolutePath,
-                        sizeBytes = file.length(),
-                        format = "pbf",
-                        vectorLayerIds = readVectorLayerIds(db),
-                    )
+            val format = metadata["format"]
+                ?: run {
+                    Log.w("OfflineRepo", "Rejecting ${file.name}: metadata has no 'format'.")
+                    return null
                 }
+            val formatLower = format.lowercase()
+            if (formatLower !in RASTER_AND_VECTOR_FORMATS) {
+                Log.w("OfflineRepo", "Rejecting ${file.name}: unsupported format '$format'.")
+                return null
             }
+            val bounds = parseBounds(metadata["bounds"])
+                ?: run {
+                    Log.w(
+                        "OfflineRepo",
+                        "Rejecting ${file.name}: metadata 'bounds' missing or not " +
+                            "'west,south,east,north' with -180<=west<east<=180, -90<=south<north<=90.",
+                    )
+                    return null
+                }
+            val minZoom = metadata["minzoom"]?.toIntOrNull()
+                ?: run {
+                    Log.w("OfflineRepo", "Rejecting ${file.name}: metadata 'minzoom' missing or not an integer.")
+                    return null
+                }
+            val maxZoom = metadata["maxzoom"]?.toIntOrNull()
+                ?: run {
+                    Log.w("OfflineRepo", "Rejecting ${file.name}: metadata 'maxzoom' missing or not an integer.")
+                    return null
+                }
+            if (minZoom !in 0..MAX_MBTILES_ZOOM || maxZoom !in 0..MAX_MBTILES_ZOOM || minZoom > maxZoom) {
+                Log.w(
+                    "OfflineRepo",
+                    "Rejecting ${file.name}: insane zoom range minzoom=$minZoom maxzoom=$maxZoom " +
+                        "(need 0<=minzoom<=maxzoom<=$MAX_MBTILES_ZOOM).",
+                )
+                return null
+            }
+            if (!hasTilesTable(db)) {
+                Log.w("OfflineRepo", "Rejecting ${file.name}: no 'tiles' table.")
+                return null
+            }
+            val isDem = file.name.endsWith("_dem.mbtiles", ignoreCase = true)
+            if (isDem) {
+                if (file.name.contains("terrarium", ignoreCase = true)) {
+                    Log.w("OfflineRepo", "Terrarium encoding unsupported; Mapbox Terrain-RGB required.")
+                    return null
+                }
+                if (formatLower != "png" && formatLower != "webp") {
+                    Log.w("OfflineRepo", "Rejecting ${file.name}: DEM format must be png or webp, was '$format'.")
+                    return null
+                }
+                return OfflineMap(
+                    name = file.name,
+                    absolutePath = file.absolutePath,
+                    sizeBytes = file.length(),
+                    format = formatLower,
+                    kind = OfflineMapKind.DEM,
+                    minZoom = minZoom,
+                    maxZoom = maxZoom,
+                    bounds = bounds,
+                )
+            }
+            return OfflineMap(
+                name = file.name,
+                absolutePath = file.absolutePath,
+                sizeBytes = file.length(),
+                format = formatLower,
+                kind = OfflineMapKind.VECTOR,
+                vectorLayerIds = parseVectorLayerIds(metadata["vector_layers"]),
+                minZoom = minZoom,
+                maxZoom = maxZoom,
+                bounds = bounds,
+            )
         } catch (error: SQLiteException) {
             Log.w("OfflineRepo", "Invalid MBTiles: ${file.name}", error)
         } finally {
@@ -106,12 +160,44 @@ class AndroidOfflineMapRepository(
         return null
     }
 
-    private fun readVectorLayerIds(db: SQLiteDatabase): List<String> {
-        val json = runCatching {
-            db.rawQuery("SELECT value FROM metadata WHERE name = 'vector_layers'", null).use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
+    private fun readMetadata(db: SQLiteDatabase): Map<String, String>? {
+        return runCatching {
+            db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                val out = mutableMapOf<String, String>()
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0) ?: continue
+                    val value = cursor.getString(1) ?: continue
+                    out[name.lowercase()] = value
+                }
+                out
             }
         }.getOrNull()
-        return parseVectorLayerIds(json)
+    }
+
+    private fun hasTilesTable(db: SQLiteDatabase): Boolean {
+        return runCatching {
+            db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tiles'",
+                null,
+            ).use { cursor -> cursor.moveToFirst() }
+        }.getOrDefault(false)
+    }
+
+    private fun parseBounds(raw: String?): List<Double>? {
+        val parts = raw?.split(",")?.map { it.trim().toDoubleOrNull() ?: return null }
+            ?: return null
+        if (parts.size != 4) return null
+        val (west, south, east, north) = parts
+        if (west !in -180.0..180.0 || east !in -180.0..180.0 || west >= east) return null
+        if (south !in -90.0..90.0 || north !in -90.0..90.0 || south >= north) return null
+        return parts
+    }
+
+    companion object {
+        /** MBTiles payloads this app can render: vector plus every raster encoding. */
+        private val RASTER_AND_VECTOR_FORMATS = setOf("pbf", "png", "jpg", "jpeg", "webp")
+
+        /** Highest zoom level the MBTiles spec permits; also bounds `xyzToTmsY` shifts. */
+        private const val MAX_MBTILES_ZOOM = 30
     }
 }
