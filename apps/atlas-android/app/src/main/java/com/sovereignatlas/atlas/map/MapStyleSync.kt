@@ -39,6 +39,10 @@ import org.maplibre.android.style.sources.VectorSource
 const val BASE_SOURCE_ID = "atlas-base"
 const val BASE_LAYER_ID = "atlas-base-layer"
 const val DEM_SOURCE_ID = "atlas-dem"
+
+/** TileSet maxZoom for a pack layer with no journal record (see `ensureMbtilesPackLayer`). */
+const val FALLBACK_RASTER_PACK_MAX_ZOOM = 16
+
 const val RING_STEP_INDEX = 3
 const val MAX_GRATICULE_LINES = 240
 
@@ -421,9 +425,15 @@ fun ensureMbtilesPackLayer(style: Style, services: AtlasServices, packId: String
     if (style.getSource(sourceId) != null) return
     val url = services.tiles.tileUrl(packId) ?: return
     val tileSet = TileSet("2.2.0", url)
-    services.offline.lookup(packId)?.zMax?.let { tileSet.maxZoom = it.toFloat() }
+    // The downloaded-pack journal carries the real built range; a pack with
+    // no journal record gets a raster cap of 16 rather than an open ceiling,
+    // so it is never asked for literal z24 tiles — MapLibre overzooms instead.
+    val record = services.offline.lookup(packId)
+    tileSet.minZoom = (record?.zMin ?: 0).toFloat()
+    tileSet.maxZoom = (record?.zMax ?: FALLBACK_RASTER_PACK_MAX_ZOOM).toFloat()
     style.addSource(RasterSource(sourceId, tileSet))
     val layer = RasterLayer(mbtilesLayerId(packId), sourceId)
+    layer.minZoom = (record?.zMin ?: 0).toFloat()
     if (style.getLayer(AtlasLayerIds.WAYPOINTS_LAYER) != null) {
         style.addLayerBelow(layer, AtlasLayerIds.WAYPOINTS_LAYER)
     } else {

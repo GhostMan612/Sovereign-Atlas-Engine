@@ -24,8 +24,70 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
     private val dbHandles = ConcurrentHashMap<String, SQLiteDatabase>()
-    private val mimeTypes = ConcurrentHashMap<String, String>()
+    private val packMetadata = ConcurrentHashMap<String, PackMetadata>()
     private val lock = Any()
+
+    /**
+     * `minzoom`/`maxzoom` read once per pack from its metadata, plus the MIME
+     * type for its `format`. A pack whose metadata is missing or unparseable
+     * keeps the legacy 0..28 window (the pack is still served; rejecting it
+     * is the scanner's job, not the tile server's) — but a pack that *does*
+     * declare a range is never queried past it.
+     */
+    private data class PackMetadata(val mimeType: String, val zoomRange: IntRange)
+
+    private fun openDb(packName: String, dbFile: File): SQLiteDatabase? {
+        return dbHandles[packName] ?: synchronized(lock) {
+            dbHandles[packName] ?: runCatching {
+                SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            }.getOrNull()?.also { dbHandles[packName] = it }
+        }
+    }
+
+    private fun metadataFor(packName: String, db: SQLiteDatabase): PackMetadata {
+        return packMetadata.getOrPut(packName) {
+            var format = "png"
+            var minZoom = 0
+            var maxZoom = 28
+            runCatching {
+                db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                    val values = mutableMapOf<String, String>()
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(0) ?: continue
+                        val value = cursor.getString(1) ?: continue
+                        values[name.lowercase()] = value
+                    }
+                    values["format"]?.let { format = it }
+                    val parsedMin = values["minzoom"]?.toIntOrNull()
+                    val parsedMax = values["maxzoom"]?.toIntOrNull()
+                    if (parsedMin != null && parsedMax != null && parsedMin in 0..30 &&
+                        parsedMax in 0..30 && parsedMin <= parsedMax
+                    ) {
+                        minZoom = parsedMin
+                        maxZoom = parsedMax
+                    }
+                }
+            }
+            val mimeType = when (format.lowercase()) {
+                "pbf" -> "application/x-protobuf"
+                "jpg", "jpeg" -> "image/jpeg"
+                "webp" -> "image/webp"
+                else -> "image/png"
+            }
+            PackMetadata(mimeType, minZoom..maxZoom)
+        }
+    }
+
+    override fun zoomRange(packName: String): IntRange? {
+        if (!packName.endsWith(".mbtiles")) return null
+        val safeBaseDir = runCatching { baseDir.canonicalFile }.getOrNull() ?: return null
+        val dbFile = runCatching { File(baseDir, packName).canonicalFile }.getOrNull() ?: return null
+        if (!dbFile.path.startsWith(safeBaseDir.path + File.separator) || !dbFile.isFile) {
+            return null
+        }
+        val db = openDb(packName, dbFile) ?: return null
+        return metadataFor(packName, db).zoomRange
+    }
 
     override fun getTile(packName: String, z: Int, x: Int, y: Int): MbtilesTile? {
         if (!packName.endsWith(".mbtiles")) return null
@@ -37,29 +99,13 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
             return null
         }
 
-        val db = dbHandles[packName] ?: synchronized(lock) {
-            dbHandles[packName] ?: runCatching {
-                SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-            }.getOrNull()?.also { dbHandles[packName] = it }
-        }
+        val db = openDb(packName, dbFile) ?: return null
 
-        if (db == null) return null
-
-        val mimeType = mimeTypes.getOrPut(packName) {
-            var format = "png"
-            runCatching {
-                db.rawQuery("SELECT value FROM metadata WHERE name = 'format'", null).use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        format = cursor.getString(0) ?: "png"
-                    }
-                }
-            }
-            when (format.lowercase()) {
-                "pbf" -> "application/x-protobuf"
-                "jpg", "jpeg" -> "image/jpeg"
-                else -> "image/png"
-            }
-        }
+        val metadata = metadataFor(packName, db)
+        // Enforced before xyzToTmsY: z is inside the declared range here, so
+        // the (1 shl z) shift below cannot overflow.
+        if (z !in metadata.zoomRange) return null
+        val mimeType = metadata.mimeType
 
         val tmsY = xyzToTmsY(z, y)
 
@@ -83,6 +129,6 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
     override fun shutdown() {
         dbHandles.values.forEach { runCatching { it.close() } }
         dbHandles.clear()
-        mimeTypes.clear()
+        packMetadata.clear()
     }
 }

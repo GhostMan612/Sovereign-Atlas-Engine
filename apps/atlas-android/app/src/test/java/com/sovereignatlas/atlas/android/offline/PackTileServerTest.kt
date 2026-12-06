@@ -54,6 +54,7 @@ private fun get(url: String): Pair<Int, ByteArray> {
 
 private class FakeMbtiles(
     val fn: (String, Int, Int, Int) -> MbtilesTile?,
+    var range: IntRange? = null,
 ) : MbtilesTileSource {
     val seen = mutableListOf<String>()
     var shutdownCalls = 0
@@ -61,6 +62,7 @@ private class FakeMbtiles(
         seen += "$packName/$z/$x/$y"
         return fn(packName, z, x, y)
     }
+    override fun zoomRange(packName: String): IntRange? = range
     override fun shutdown() {
         shutdownCalls += 1
     }
@@ -191,6 +193,74 @@ final class PackTileServerTest {
             val (code, _) = get("http://127.0.0.1:$port/region.mbtiles/2/1/zz.png")
             assertEquals(404, code)
             assertTrue(fake.seen.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun mbtilesZoomPastPackMaxIs404WithoutStoreCall() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") },
+            range = 2..4,
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val (code, _) = get("http://127.0.0.1:$port/region.mbtiles/5/1/2.png")
+            assertEquals(404, code)
+            assertTrue(fake.seen.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun mbtilesZoomInsidePackRangeReachesStore() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") },
+            range = 2..4,
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val (code, _) = get("http://127.0.0.1:$port/region.mbtiles/4/1/2.png")
+            assertEquals(200, code)
+            assertEquals(listOf("region.mbtiles/4/1/2"), fake.seen)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun mbtilesZoomBelowPackMinIs404WithoutStoreCall() {
+        val fake = FakeMbtiles(
+            fn = { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") },
+            range = 2..4,
+        )
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val (code, _) = get("http://127.0.0.1:$port/region.mbtiles/1/1/2.png")
+            assertEquals(404, code)
+            assertTrue(fake.seen.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun mbtilesUnknownRangeKeepsLegacyZeroToTwentyEightWindow() {
+        val fake = FakeMbtiles { _, _, _, _ -> MbtilesTile(byteArrayOf(1), "image/png") }
+        val server = mbtilesServer(fake)
+        val port = server.start()
+        try {
+            val (tooHigh, _) = get("http://127.0.0.1:$port/region.mbtiles/29/1/2.png")
+            assertEquals(404, tooHigh)
+            assertTrue(fake.seen.isEmpty())
+            val (top, _) = get("http://127.0.0.1:$port/region.mbtiles/28/1/2.png")
+            assertEquals(200, top)
+            assertEquals(listOf("region.mbtiles/28/1/2"), fake.seen)
         } finally {
             server.stop()
         }
