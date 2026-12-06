@@ -54,7 +54,7 @@ final class MbtilesScannerTest {
     @Test
     fun metadataMapsIntoDomain() = runBlocking {
         val dir = dirWith("survey.mbtiles")
-        val reader = FakeMetadataReader { "Old Survey" to "1870 plat" }
+        val reader = FakeMetadataReader(fn = { "Old Survey" to "1870 plat" })
         val packs = DefaultMbtilesScanner({ dir }, reader).scanPacks()
         assertEquals(1, packs.size)
         assertEquals("survey.mbtiles", packs[0].packId)
@@ -110,7 +110,7 @@ final class MbtilesScannerTest {
     @Test
     fun blankMetadataNameFallsBackToFileName() = runBlocking {
         val dir = dirWith("blank.mbtiles")
-        val packs = DefaultMbtilesScanner({ dir }, FakeMetadataReader { "" to "desc" }).scanPacks()
+        val packs = DefaultMbtilesScanner({ dir }, FakeMetadataReader(fn = { "" to "desc" })).scanPacks()
         assertEquals("blank.mbtiles", packs[0].name)
         assertEquals("desc", packs[0].description)
     }
