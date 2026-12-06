@@ -490,6 +490,27 @@ object KmlStreamingParser {
             properties["description"] = RenderProperty.Text(description)
         }
         var searchFrom = 0
+        // <SchemaData><SimpleData name="…">value</SimpleData></SchemaData> is the
+        // form machine-generated KML (ogr2ogr, Google Earth exports with <Schema>)
+        // uses for attributes. Extract it alongside <Data> below. Runs first so a
+        // <Data> entry with the same name keeps the pre-existing behaviour.
+        while (true) {
+            val simpleDataElement = extractElement(block, "SimpleData", searchFrom) ?: break
+            val attrName = attributeValue(block, simpleDataElement.start, "name")
+            val value = if (simpleDataElement.selfClosing) {
+                null
+            } else {
+                decodeTextContent(
+                    block.substring(simpleDataElement.contentStart, simpleDataElement.closingStart),
+                ).trim()
+            }
+            if (attrName != null && !value.isNullOrEmpty()) {
+                properties[attrName] = RenderProperty.Text(value)
+            }
+            searchFrom = simpleDataElement.end
+            if (searchFrom >= block.length) break
+        }
+        searchFrom = 0
         while (true) {
             val dataElement = extractElement(block, "Data", searchFrom) ?: break
             val attrName = attributeValue(block, dataElement.start, "name")

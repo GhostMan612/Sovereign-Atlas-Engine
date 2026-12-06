@@ -85,6 +85,76 @@ class KmlStreamingParserTest {
     }
 
     @Test
+    fun parsesSchemaDataSimpleDataIntoProperties() {
+        val kml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <kml xmlns="http://www.opengis.net/kml/2.2">
+          <Document>
+            <Schema name="trails" id="trails">
+              <SimpleField name="Agency" type="string"/>
+              <SimpleField name="LengthKm" type="double"/>
+            </Schema>
+            <Placemark>
+              <name>Ridge Trail</name>
+              <ExtendedData>
+                <SchemaData schemaUrl="#trails">
+                  <SimpleData name="Agency">USFS</SimpleData>
+                  <SimpleData name="LengthKm">12.5</SimpleData>
+                </SchemaData>
+              </ExtendedData>
+              <Point>
+                <coordinates>-105.2500,40.1250</coordinates>
+              </Point>
+            </Placemark>
+          </Document>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml, datasetName = "ogr2ogr trails")
+        assertEquals(1, dataset.features.size)
+
+        val properties = dataset.features.first().properties
+        assertEquals(RenderProperty.Text("Ridge Trail"), properties["name"])
+        assertEquals(RenderProperty.Text("USFS"), properties["Agency"])
+        assertEquals(RenderProperty.Text("12.5"), properties["LengthKm"])
+    }
+
+    @Test
+    fun schemaDataCoexistsWithDataAndSkipsEmptyOrNameless() {
+        val kml = """
+        <kml>
+          <Placemark>
+            <name>Mixed Post</name>
+            <ExtendedData>
+              <Data name="Agency">
+                <value>NPS</value>
+              </Data>
+              <SchemaData schemaUrl="#posts">
+                <SimpleData name="Agency">USFS</SimpleData>
+                <SimpleData name="Status">Active</SimpleData>
+                <SimpleData name="Empty"></SimpleData>
+                <SimpleData>Nameless</SimpleData>
+              </SchemaData>
+            </ExtendedData>
+            <Point>
+              <coordinates>-105.2500,40.1250</coordinates>
+            </Point>
+          </Placemark>
+        </kml>
+        """.trimIndent()
+
+        val dataset = KmlStreamingParser.parseString(kml)
+        assertEquals(1, dataset.features.size)
+
+        val properties = dataset.features.first().properties
+        // <Data> keeps precedence on a name collision, preserving prior behaviour.
+        assertEquals(RenderProperty.Text("NPS"), properties["Agency"])
+        assertEquals(RenderProperty.Text("Active"), properties["Status"])
+        assertTrue(!properties.containsKey("Empty"))
+        assertTrue(!properties.containsKey("Nameless"))
+    }
+
+    @Test
     fun parsesLineStringWithWhitespaceSeparatedCoordinates() {
         val kml = """
         <kml>
