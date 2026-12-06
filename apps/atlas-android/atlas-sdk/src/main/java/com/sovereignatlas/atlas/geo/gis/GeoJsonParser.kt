@@ -21,9 +21,41 @@ object GeoJsonParser {
 
     const val MAX_VERTICES = 100_000
 
+    // A6: GeometryCollections nest; cap the recursion like the KML path caps
+    // MultiGeometry nesting, so a hostile file cannot stack-overflow the parser.
+    private const val MAX_GEOMETRY_COLLECTION_DEPTH = 16
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+    }
+
+    /**
+     * Per-import vertex budget (A7). The cap is enforced *inside* each geometry
+     * as its coordinates are read, so one pathological feature can no longer
+     * swallow the whole 100,000-vertex budget in a single geometry: coordinates
+     * past the budget are counted in [skippedVertices] and dropped, the kept
+     * prefix stays, and [truncated] flags the loss. A feature whose geometry
+     * keeps nothing (e.g. a LineString truncated below two points) counts once
+     * toward [skippedPlacemarks]. The counts are lower bounds for what the
+     * parser observed being dropped; `truncated` is the authoritative signal.
+     */
+    private class VertexBudget {
+        var remaining: Int = MAX_VERTICES
+        var truncated: Boolean = false
+        var skippedVertices: Int = 0
+        var skippedPlacemarks: Int = 0
+
+        /** Consume one vertex if budget remains; otherwise record it as skipped. */
+        fun take(): Boolean {
+            if (remaining > 0) {
+                remaining--
+                return true
+            }
+            truncated = true
+            skippedVertices++
+            return false
+        }
     }
 
     fun parse(
@@ -34,9 +66,7 @@ object GeoJsonParser {
     ): GisDataset {
         val root = json.parseToJsonElement(jsonString)
         val features = ArrayList<GisFeature>()
-        var vertexCount = 0
-
-        fun checkVertexBudget() = vertexCount < MAX_VERTICES
+        val budget = VertexBudget()
 
         when (root) {
             is JsonObject -> {
@@ -47,41 +77,29 @@ object GeoJsonParser {
                         if (array != null) {
                             for (item in array) {
                                 if (item is JsonObject) {
-                                    val f = parseFeature(item, features.size)
-                                    if (f != null && checkVertexBudget()) {
-                                        features.add(f)
-                                        vertexCount += f.geometry.allCoordinates().size
-                                    }
+                                    features.addAll(parseFeature(item, features.size, budget))
                                 }
                             }
                         }
                     }
                     "Feature" -> {
-                        val f = parseFeature(root, 0)
-                        if (f != null) features.add(f)
+                        features.addAll(parseFeature(root, 0, budget))
                     }
                     else -> {
-                        val geom = parseGeometry(root)
-                        if (geom != null) {
-                            features.add(
-                                GisFeature(
-                                    id = "feature-0",
-                                    geometry = geom,
-                                    properties = emptyMap(),
-                                ),
-                            )
+                        // Bare geometry object (or a GeometryCollection) at the root.
+                        val skippedBefore = budget.skippedVertices
+                        val geometries = parseGeometries(root, budget)
+                        if (geometries.isEmpty() && budget.skippedVertices > skippedBefore) {
+                            budget.skippedPlacemarks += 1
                         }
+                        features.addAll(toFeatures(geometries, "feature-0", emptyMap()))
                     }
                 }
             }
             is JsonArray -> {
                 for (item in root) {
-                    if (item is JsonObject && checkVertexBudget()) {
-                        val f = parseFeature(item, features.size)
-                        if (f != null) {
-                            features.add(f)
-                            vertexCount += f.geometry.allCoordinates().size
-                        }
+                    if (item is JsonObject) {
+                        features.addAll(parseFeature(item, features.size, budget))
                     }
                 }
             }
@@ -96,114 +114,168 @@ object GeoJsonParser {
             featureCount = features.size,
             features = features,
             sourcePathOrUri = sourcePathOrUri,
+            truncated = budget.truncated,
+            skippedVertices = budget.skippedVertices,
+            skippedPlacemarks = budget.skippedPlacemarks,
         )
     }
 
-    private fun parseFeature(obj: JsonObject, index: Int): GisFeature? {
-        val geomObj = obj["geometry"] as? JsonObject ?: return null
-        val geometry = parseGeometry(geomObj) ?: return null
+    private fun parseFeature(obj: JsonObject, index: Int, budget: VertexBudget): List<GisFeature> {
+        val geomObj = obj["geometry"] as? JsonObject ?: return emptyList()
         val idVal = (obj["id"] as? JsonPrimitive)?.content ?: "feature-$index"
 
         val propObj = obj["properties"] as? JsonObject
         val props = HashMap<String, RenderProperty>()
         if (propObj != null) {
             for ((key, value) in propObj) {
-                if (value is JsonPrimitive) {
-                    val bool = value.booleanOrNull
-                    val num = value.doubleOrNull
-                    when {
-                        bool != null -> props[key] = RenderProperty.Flag(bool)
-                        num != null -> props[key] = RenderProperty.Number(num)
-                        else -> props[key] = RenderProperty.Text(value.content)
+                when (value) {
+                    is JsonPrimitive -> {
+                        val bool = value.booleanOrNull
+                        val num = value.doubleOrNull
+                        when {
+                            bool != null -> props[key] = RenderProperty.Flag(bool)
+                            num != null -> props[key] = RenderProperty.Number(num)
+                            else -> props[key] = RenderProperty.Text(value.content)
+                        }
                     }
+                    // A6: nested objects/arrays used to be dropped silently.
+                    // RenderProperty has no nested case, so keep the JSON text.
+                    is JsonObject, is JsonArray -> props[key] = RenderProperty.Text(value.toString())
+                    else -> {}
                 }
             }
         }
 
-        return GisFeature(
-            id = idVal,
-            geometry = geometry,
-            properties = props,
-        )
+        // A6: a feature's geometry may expand to several features (MultiPoint,
+        // MultiLineString, GeometryCollection). The whole feature counts as
+        // dropped by the cap only when the expansion keeps nothing.
+        val skippedBefore = budget.skippedVertices
+        val geometries = parseGeometries(geomObj, budget)
+        if (geometries.isEmpty()) {
+            if (budget.skippedVertices > skippedBefore) {
+                budget.skippedPlacemarks += 1
+            }
+            return emptyList()
+        }
+        return toFeatures(geometries, idVal, props)
     }
 
-    private fun parseGeometry(obj: JsonObject): RenderGeometry? {
-        val type = (obj["type"] as? JsonPrimitive)?.content ?: return null
-        val coords = obj["coordinates"] ?: return null
-
-        return when (type) {
-            "Point" -> parsePoint(coords)
-            "LineString" -> parseLineString(coords)
-            "Polygon" -> parsePolygon(coords)
-            "MultiPolygon" -> parseMultiPolygon(coords)
-            "MultiPoint" -> parseMultiPoint(coords)
-            "MultiLineString" -> parseMultiLineString(coords)
-            else -> null
+    /**
+     * One feature per geometry. A single geometry keeps the base id; an
+     * expansion suffixes it (`survey-0`, `survey-1`, …) so expanded features
+     * stay individually addressable, matching the KML path's one-feature-per-
+     * geometry shape.
+     */
+    private fun toFeatures(
+        geometries: List<RenderGeometry>,
+        baseId: String,
+        properties: Map<String, RenderProperty>,
+    ): List<GisFeature> {
+        if (geometries.isEmpty()) return emptyList()
+        if (geometries.size == 1) {
+            return listOf(GisFeature(id = baseId, geometry = geometries[0], properties = properties))
+        }
+        return geometries.mapIndexed { i, geometry ->
+            GisFeature(id = "$baseId-$i", geometry = geometry, properties = properties)
         }
     }
 
-    private fun parsePoint(coords: JsonElement): RenderGeometry.Point? {
+    /**
+     * Expand a geometry object into its render geometries. MultiPoint and
+     * MultiLineString become one geometry per element; GeometryCollection
+     * recurses into its members (A6). Returns empty when the geometry is
+     * unknown, null, or keeps nothing within the vertex budget.
+     */
+    private fun parseGeometries(
+        obj: JsonObject,
+        budget: VertexBudget,
+        depth: Int = 0,
+    ): List<RenderGeometry> {
+        val type = (obj["type"] as? JsonPrimitive)?.content ?: return emptyList()
+        return when (type) {
+            "Point" -> parsePoint(obj["coordinates"], budget)?.let { listOf(it) } ?: emptyList()
+            "LineString" -> parseLineString(obj["coordinates"], budget)?.let { listOf(it) } ?: emptyList()
+            "Polygon" -> parsePolygon(obj["coordinates"], budget)?.let { listOf(it) } ?: emptyList()
+            "MultiPolygon" -> parseMultiPolygon(obj["coordinates"], budget)?.let { listOf(it) } ?: emptyList()
+            "MultiPoint" -> parseMultiPoint(obj["coordinates"], budget)
+            "MultiLineString" -> parseMultiLineString(obj["coordinates"], budget)
+            "GeometryCollection" -> {
+                if (depth >= MAX_GEOMETRY_COLLECTION_DEPTH) return emptyList()
+                val members = obj["geometries"] as? JsonArray ?: return emptyList()
+                val geometries = ArrayList<RenderGeometry>()
+                for (member in members) {
+                    if (member is JsonObject) {
+                        geometries.addAll(parseGeometries(member, budget, depth + 1))
+                    }
+                }
+                geometries
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun parsePoint(coords: JsonElement?, budget: VertexBudget): RenderGeometry.Point? {
         val arr = coords as? JsonArray ?: return null
         val pt = parseCoord(arr) ?: return null
+        if (!budget.take()) return null
         return RenderGeometry.Point(pt)
     }
 
-    private fun parseLineString(coords: JsonElement): RenderGeometry.LineString? {
+    private fun parseLineString(coords: JsonElement?, budget: VertexBudget): RenderGeometry.LineString? {
         val arr = coords as? JsonArray ?: return null
         val pts = ArrayList<LngLat>(arr.size)
         for (item in arr) {
             val pt = parseCoord(item as? JsonArray) ?: continue
-            pts.add(pt)
+            // A7: the budget is enforced per coordinate, so a 1M-point line
+            // keeps its first MAX_VERTICES points and flags the rest skipped.
+            if (budget.take()) pts.add(pt)
         }
         if (pts.size < 2) return null
         return RenderGeometry.LineString(pts)
     }
 
-    private fun parsePolygon(coords: JsonElement): RenderGeometry.Polygon? {
-        val ringsArr = coords as? JsonArray ?: return null
+    /** One ring of a polygon: coordinates capped by the budget, then closed. */
+    private fun parseRing(ringArr: JsonArray, budget: VertexBudget): List<LngLat> {
+        val ringPts = ArrayList<LngLat>(ringArr.size)
+        for (item in ringArr) {
+            val pt = parseCoord(item as? JsonArray) ?: continue
+            if (budget.take()) ringPts.add(pt)
+        }
+        if (ringPts.isNotEmpty()) {
+            val first = ringPts.first()
+            val last = ringPts.last()
+            if (first != last) {
+                ringPts.add(first)
+            }
+        }
+        return ringPts
+    }
+
+    /** All rings of one polygon (exterior first, then holes), budget-capped. */
+    private fun parsePolygonRings(coords: JsonElement?, budget: VertexBudget): List<List<LngLat>> {
+        val ringsArr = coords as? JsonArray ?: return emptyList()
         val rings = ArrayList<List<LngLat>>(ringsArr.size)
         for (ringElem in ringsArr) {
             val ringArr = ringElem as? JsonArray ?: continue
-            val ringPts = ArrayList<LngLat>(ringArr.size)
-            for (item in ringArr) {
-                val pt = parseCoord(item as? JsonArray) ?: continue
-                ringPts.add(pt)
-            }
+            val ringPts = parseRing(ringArr, budget)
             if (ringPts.isNotEmpty()) {
-                val first = ringPts.first()
-                val last = ringPts.last()
-                if (first != last) {
-                    ringPts.add(first)
-                }
                 rings.add(ringPts)
             }
         }
+        return rings
+    }
+
+    private fun parsePolygon(coords: JsonElement?, budget: VertexBudget): RenderGeometry.Polygon? {
+        val rings = parsePolygonRings(coords, budget)
         if (rings.isEmpty()) return null
         return RenderGeometry.Polygon(rings)
     }
 
-    private fun parseMultiPolygon(coords: JsonElement): RenderGeometry.MultiPolygon? {
+    private fun parseMultiPolygon(coords: JsonElement?, budget: VertexBudget): RenderGeometry.MultiPolygon? {
         val polyArr = coords as? JsonArray ?: return null
         val polys = ArrayList<List<List<LngLat>>>(polyArr.size)
         for (pElem in polyArr) {
-            val ringsArr = pElem as? JsonArray ?: continue
-            val rings = ArrayList<List<LngLat>>(ringsArr.size)
-            for (ringElem in ringsArr) {
-                val ringArr = ringElem as? JsonArray ?: continue
-                val ringPts = ArrayList<LngLat>(ringArr.size)
-                for (item in ringArr) {
-                    val pt = parseCoord(item as? JsonArray) ?: continue
-                    ringPts.add(pt)
-                }
-                if (ringPts.isNotEmpty()) {
-                    val first = ringPts.first()
-                    val last = ringPts.last()
-                    if (first != last) {
-                        ringPts.add(first)
-                    }
-                    rings.add(ringPts)
-                }
-            }
+            val rings = parsePolygonRings(pElem, budget)
             if (rings.isNotEmpty()) {
                 polys.add(rings)
             }
@@ -212,23 +284,33 @@ object GeoJsonParser {
         return RenderGeometry.MultiPolygon(polys)
     }
 
-    private fun parseMultiPoint(coords: JsonElement): RenderGeometry.Point? {
-        val arr = coords as? JsonArray ?: return null
-        val first = arr.firstOrNull() as? JsonArray ?: return null
-        val pt = parseCoord(first) ?: return null
-        return RenderGeometry.Point(pt)
+    /** A6: one Point feature per element — the old code kept only the first. */
+    private fun parseMultiPoint(coords: JsonElement?, budget: VertexBudget): List<RenderGeometry> {
+        val arr = coords as? JsonArray ?: return emptyList()
+        val points = ArrayList<RenderGeometry>(arr.size)
+        for (item in arr) {
+            val pt = parseCoord(item as? JsonArray) ?: continue
+            if (budget.take()) points.add(RenderGeometry.Point(pt))
+        }
+        return points
     }
 
-    private fun parseMultiLineString(coords: JsonElement): RenderGeometry.LineString? {
-        val arr = coords as? JsonArray ?: return null
-        val first = arr.firstOrNull() as? JsonArray ?: return null
-        val pts = ArrayList<LngLat>(first.size)
-        for (item in first) {
-            val pt = parseCoord(item as? JsonArray) ?: continue
-            pts.add(pt)
+    /** A6: one LineString feature per element — the old code kept only the first. */
+    private fun parseMultiLineString(coords: JsonElement?, budget: VertexBudget): List<RenderGeometry> {
+        val arr = coords as? JsonArray ?: return emptyList()
+        val lines = ArrayList<RenderGeometry>(arr.size)
+        for (lineElem in arr) {
+            val lineArr = lineElem as? JsonArray ?: continue
+            val pts = ArrayList<LngLat>(lineArr.size)
+            for (item in lineArr) {
+                val pt = parseCoord(item as? JsonArray) ?: continue
+                if (budget.take()) pts.add(pt)
+            }
+            if (pts.size >= 2) {
+                lines.add(RenderGeometry.LineString(pts))
+            }
         }
-        if (pts.size < 2) return null
-        return RenderGeometry.LineString(pts)
+        return lines
     }
 
     private fun parseCoord(arr: JsonArray?): LngLat? {
