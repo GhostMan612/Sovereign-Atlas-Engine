@@ -161,7 +161,21 @@ object GeoJsonParser {
 
     private fun parsePolygon(coords: JsonElement): RenderGeometry.Polygon? {
         val ringsArr = coords as? JsonArray ?: return null
+        val rings = parsePolygonRings(ringsArr) ?: return null
+        return RenderGeometry.Polygon(rings)
+    }
+
+    /**
+     * One polygon's ring array, validated and wound per RFC 7946 (A8).
+     *
+     * @return the surviving rings (exterior first), or null when no valid
+     * exterior ring survives — a polygon without an exterior is nothing.
+     * Degenerate holes are dropped individually; a degenerate exterior
+     * drops the whole polygon.
+     */
+    private fun parsePolygonRings(ringsArr: JsonArray): List<List<LngLat>>? {
         val rings = ArrayList<List<LngLat>>(ringsArr.size)
+        var firstRing = true
         for (ringElem in ringsArr) {
             val ringArr = ringElem as? JsonArray ?: continue
             val ringPts = ArrayList<LngLat>(ringArr.size)
@@ -169,17 +183,18 @@ object GeoJsonParser {
                 val pt = parseCoord(item as? JsonArray) ?: continue
                 ringPts.add(pt)
             }
-            if (ringPts.isNotEmpty()) {
-                val first = ringPts.first()
-                val last = ringPts.last()
-                if (first != last) {
-                    ringPts.add(first)
-                }
-                rings.add(ringPts)
+            if (firstRing) {
+                firstRing = false
+                val exterior = PolygonRingRules.normalizeRing(ringPts, exterior = true)
+                    ?: return null
+                rings.add(exterior)
+            } else {
+                val hole = PolygonRingRules.normalizeRing(ringPts, exterior = false)
+                if (hole != null) rings.add(hole)
             }
         }
         if (rings.isEmpty()) return null
-        return RenderGeometry.Polygon(rings)
+        return rings
     }
 
     private fun parseMultiPolygon(coords: JsonElement): RenderGeometry.MultiPolygon? {
@@ -187,26 +202,8 @@ object GeoJsonParser {
         val polys = ArrayList<List<List<LngLat>>>(polyArr.size)
         for (pElem in polyArr) {
             val ringsArr = pElem as? JsonArray ?: continue
-            val rings = ArrayList<List<LngLat>>(ringsArr.size)
-            for (ringElem in ringsArr) {
-                val ringArr = ringElem as? JsonArray ?: continue
-                val ringPts = ArrayList<LngLat>(ringArr.size)
-                for (item in ringArr) {
-                    val pt = parseCoord(item as? JsonArray) ?: continue
-                    ringPts.add(pt)
-                }
-                if (ringPts.isNotEmpty()) {
-                    val first = ringPts.first()
-                    val last = ringPts.last()
-                    if (first != last) {
-                        ringPts.add(first)
-                    }
-                    rings.add(ringPts)
-                }
-            }
-            if (rings.isNotEmpty()) {
-                polys.add(rings)
-            }
+            val rings = parsePolygonRings(ringsArr) ?: continue
+            polys.add(rings)
         }
         if (polys.isEmpty()) return null
         return RenderGeometry.MultiPolygon(polys)
