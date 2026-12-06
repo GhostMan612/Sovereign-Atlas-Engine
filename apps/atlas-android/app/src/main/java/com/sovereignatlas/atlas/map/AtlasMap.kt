@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas.map
 
 import android.content.Context
+import android.os.Bundle
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
@@ -68,6 +69,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalSavedStateRegistryOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
@@ -246,11 +249,11 @@ fun AtlasMapScreen(
     val sink: FeatureSink = remember { MapLibreFeatureSink { styleRef.value } }
     val repoWaypoints = remember { mutableStateOf<List<Waypoint>>(emptyList()) }
     val repoTracks = remember { mutableStateOf<List<Track>>(emptyList()) }
-    val showWaypoints = remember { mutableStateOf(false) }
-    val showTracks = remember { mutableStateOf(false) }
-    val trackDetailId = remember { mutableStateOf<String?>(null) }
-    val showOffline = remember { mutableStateOf(false) }
-    val offlineInitialTab = remember { mutableStateOf(0) }
+    val showWaypoints = rememberSaveable { mutableStateOf(false) }
+    val showTracks = rememberSaveable { mutableStateOf(false) }
+    val trackDetailId = rememberSaveable { mutableStateOf<String?>(null) }
+    val showOffline = rememberSaveable { mutableStateOf(false) }
+    val offlineInitialTab = rememberSaveable { mutableStateOf(0) }
     val offlineTick = remember { mutableStateOf(0) }
     val headingUp = remember { mutableStateOf(false) }
     val pendingHeadingUp = remember { mutableStateOf(false) }
@@ -268,11 +271,11 @@ fun AtlasMapScreen(
     // mode — so the locate button silently ended "Follow" the same way a finger
     // drag would, even though it was not the operator's gesture.
     val hudNavGuard = remember { mutableStateOf(false) }
-    val showLayers = remember { mutableStateOf(false) }
-    val showLink = remember { mutableStateOf(false) }
-    val showFence = remember { mutableStateOf(false) }
-    val showSettings = remember { mutableStateOf(false) }
-    val showNodeSettings = remember { mutableStateOf(false) }
+    val showLayers = rememberSaveable { mutableStateOf(false) }
+    val showLink = rememberSaveable { mutableStateOf(false) }
+    val showFence = rememberSaveable { mutableStateOf(false) }
+    val showSettings = rememberSaveable { mutableStateOf(false) }
+    val showNodeSettings = rememberSaveable { mutableStateOf(false) }
     val nodeSettingsViewModel: SettingsViewModel = viewModel {
         SettingsViewModel(services.settingsRepository)
     }
@@ -320,15 +323,15 @@ fun AtlasMapScreen(
         }
     }
     val fence = remember { mutableStateOf<RadialFence?>(null) }
-    val baseProviderId = remember { mutableStateOf("osm-standard") }
-    val basePackId = remember { mutableStateOf<String?>(null) }
-    val showGraticule = remember { mutableStateOf(false) }
-    val showMgrsGrid = remember { mutableStateOf(false) }
+    val baseProviderId = rememberSaveable { mutableStateOf("osm-standard") }
+    val basePackId = rememberSaveable { mutableStateOf<String?>(null) }
+    val showGraticule = rememberSaveable { mutableStateOf(false) }
+    val showMgrsGrid = rememberSaveable { mutableStateOf(false) }
     val mgrsCache = remember { mutableStateOf(MgrsGrid(emptyList(), emptyList())) }
-    val showRings = remember { mutableStateOf(false) }
-    val showWaypointsLayer = remember { mutableStateOf(true) }
-    val showTrackLayer = remember { mutableStateOf(true) }
-    val showMeasureLayer = remember { mutableStateOf(true) }
+    val showRings = rememberSaveable { mutableStateOf(false) }
+    val showWaypointsLayer = rememberSaveable { mutableStateOf(true) }
+    val showTrackLayer = rememberSaveable { mutableStateOf(true) }
+    val showMeasureLayer = rememberSaveable { mutableStateOf(true) }
     val attribution = remember { mutableStateOf("") }
     val recorderTick = remember { mutableStateOf(0) }
     val goToTick = remember { mutableStateOf(0) }
@@ -399,8 +402,10 @@ fun AtlasMapScreen(
     val mapLoading = remember { mutableStateOf(true) }
     val mapLoadingLabel = remember { mutableStateOf<String?>(null) }
     val activityBannerLabel = remember { mutableStateOf<String?>(null) }
-    val showGisLayers = remember { mutableStateOf(false) }
-    val selectedGisFeature = remember { mutableStateOf<Pair<GisFeature, String>?>(null) }
+    val showGisLayers = rememberSaveable { mutableStateOf(false) }
+    val selectedGisFeature = rememberSaveable(
+        stateSaver = gisFeatureSelectionSaver(services.gisRepository),
+    ) { mutableStateOf<Pair<GisFeature, String>?>(null) }
     val gisDatasets by services.gisRepository.datasets.collectAsStateWithLifecycle()
     val openGisLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -456,7 +461,7 @@ fun AtlasMapScreen(
         }
     }
     val scannedPacks = remember { mutableStateOf<List<MbtilesPack>>(emptyList()) }
-    val showLayerManager = remember { mutableStateOf(false) }
+    val showLayerManager = rememberSaveable { mutableStateOf(false) }
     // Drawing state is held in flows that outlive the map instance so the single
     // click listener (registered once inside getMapAsync) always reads the current
     // value instead of a snapshot from the first composition.
@@ -464,16 +469,35 @@ fun AtlasMapScreen(
     val inProgressPointsFlow = remember { MutableStateFlow<List<AtlasCoordinate>>(emptyList()) }
     // Interrogated historical feature. Same rule as the drawing flows: created
     // before the remembered MapView so the long-lived click listener can write it.
-    val selectedHistoricalRecord = remember { MutableStateFlow<HistoricalRecord?>(null) }
+    // Rotation survival (C8): saved as its five plain-text fields and restored verbatim.
+    val selectedHistoricalRecord = rememberSaveable(
+        saver = HistoricalRecordFlowSaver,
+    ) { MutableStateFlow<HistoricalRecord?>(null) }
     val selectedRecord by selectedHistoricalRecord.collectAsStateWithLifecycle()
     // Resolved from the catalogue by id on tap. Kept separate from
     // selectedHistoricalRecord because that one is built from the rendered
     // feature of an offline pack, which is lossy; this one is the domain object.
     val selectedHistoricalAsset = remember { MutableStateFlow<HistoricalAsset?>(null) }
     val selectedAsset by selectedHistoricalAsset.collectAsStateWithLifecycle()
-    val selectedHistoricalDossier = remember { MutableStateFlow<HistoricalDossier?>(null) }
+    // Rotation survival (C8): catalogue assets resolve through a suspend
+    // filesystem scan, so only the id is saveable; the object is re-resolved
+    // once after a restore. The id is mirrored at every write site below
+    // (tap select/clear, sheet dismiss) so a dismissed sheet cannot be
+    // resurrected by a later rotation.
+    val savedAssetId = rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(savedAssetId.value) {
+        val id = savedAssetId.value
+        if (id != null && selectedHistoricalAsset.value == null) {
+            selectedHistoricalAsset.value = withContext(Dispatchers.IO) {
+                services.historicalAssets.getAssetById(id)
+            }
+        }
+    }
+    val selectedHistoricalDossier = rememberSaveable(
+        saver = historicalDossierFlowSaver(services.historicalIndex),
+    ) { MutableStateFlow<HistoricalDossier?>(null) }
     val selectedDossier by selectedHistoricalDossier.collectAsStateWithLifecycle()
-    val selectedEpochYear = remember { mutableStateOf<Int?>(null) }
+    val selectedEpochYear = rememberSaveable { mutableStateOf<Int?>(null) }
     val isNavigating by services.roadNavigation.isNavigating.collectAsStateWithLifecycle()
     val navUpdate by services.roadNavigation.update.collectAsStateWithLifecycle()
     val isMuted by services.roadNavigation.isMuted.collectAsStateWithLifecycle()
@@ -512,6 +536,19 @@ fun AtlasMapScreen(
         list
     }
     val layerManagerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Rotation survival (audit C8 / plan P21): the MapView's own saved state
+    // round-trips the camera (target/zoom/bearing/tilt) through the activity's
+    // SavedStateRegistry. Consumed once here so the remembered MapView below
+    // can be created with it; the remember never re-runs, so the consumed
+    // bundle is not lost to a later recomposition.
+    val savedStateRegistry = LocalSavedStateRegistryOwner.current.savedStateRegistry
+    val restoredMapViewState = remember {
+        savedStateRegistry.consumeRestoredStateForKey(MAP_VIEW_SAVED_STATE_KEY)
+    }
+    // One-shot: true only when this activity instance was recreated with a
+    // saved MapView state. onStyleLoaded clears it after skipping the startup
+    // camera intent once, so a later style swap cannot re-apply it either.
+    val mapStateRestored = remember { mutableStateOf(restoredMapViewState != null) }
     // Shared post-style content: re-installs the atlas layer stack after any
     // full setStyle (initial load or MBTiles swap). applyOnlineBase=false
     // skips the online/pack base so the MBTiles source survives.
@@ -619,13 +656,27 @@ fun AtlasMapScreen(
             "Offline map (MBTiles)"
         }
         attribution.value = combineAttribution(baseAttr, services.compositor.getAttributionRollup())
-        services.behavior.startupCamera()?.let { intent ->
-            applyCameraIntent(map, intent)
+        // Rotation survival (C8): a restored MapView already carries the
+        // pre-rotation camera. The startup intent (GPS fix, zoom 13) would
+        // otherwise jump the camera on every rotation, because MapBehavior is
+        // activity-scoped and forgets it already ran. Suppress it for this
+        // activity instance instead of merely skipping it once, so a later
+        // style swap cannot re-apply it either.
+        if (mapStateRestored.value) {
+            mapStateRestored.value = false
+            services.behavior.suppressStartupCamera()
+        } else {
+            services.behavior.startupCamera()?.let { intent ->
+                applyCameraIntent(map, intent)
+            }
         }
     }
-    val waypointSelection = remember { WaypointSelection() }
+    val waypointSelection = rememberSaveable(saver = WaypointSelectionSaver) { WaypointSelection() }
     val mapView = remember {
         MapView(context).apply {
+            // Rotation survival (C8): restores the camera saved by
+            // onSaveInstanceState; null on a fresh launch.
+            onCreate(restoredMapViewState)
             getMapAsync { map ->
                 mapRef.value = map
                 map.uiSettings.apply {
@@ -745,6 +796,7 @@ fun AtlasMapScreen(
                                     // something the operator is no longer pointing at.
                                     patentTapToken.incrementAndGet()
                                     selectedHistoricalAsset.value = null
+                                    savedAssetId.value = null
                                     selectedHistoricalRecord.value =
                                         HistoricalFeatureMapper.fromFeature(hit, layerId)
                                     return@addOnMapClickListener true
@@ -772,6 +824,7 @@ fun AtlasMapScreen(
                                     }
                                     if (token == patentTapToken.get()) {
                                         selectedHistoricalAsset.value = asset
+                                        savedAssetId.value = asset?.id
                                     }
                                 }
                                 return@addOnMapClickListener true
@@ -801,6 +854,7 @@ fun AtlasMapScreen(
                         // bump also cancels a lookup still in flight from a prior tap.
                         patentTapToken.incrementAndGet()
                         selectedHistoricalAsset.value = null
+                        savedAssetId.value = null
                         val dossierHit = services.historicalIndex.query(
                             box = com.sovereignatlas.atlas.core.AtlasBoundingBox(
                                 south = point.latitude - 0.005,
@@ -969,6 +1023,20 @@ fun AtlasMapScreen(
             lifecycle.removeObserver(observer)
         }
     }
+    // Rotation survival (C8): hands the MapView its save hook alongside the
+    // lifecycle forwarding above. The registry calls this from
+    // Activity.onSaveInstanceState, before the activity is destroyed. The
+    // trailing lambda SAM-converts to the registry's SavedStateProvider,
+    // which is the nested SavedStateRegistry.SavedStateProvider in the
+    // savedstate version on this classpath.
+    DisposableEffect(savedStateRegistry, mapView) {
+        savedStateRegistry.registerSavedStateProvider(MAP_VIEW_SAVED_STATE_KEY) {
+            Bundle().also { mapView.onSaveInstanceState(it) }
+        }
+        onDispose {
+            savedStateRegistry.unregisterSavedStateProvider(MAP_VIEW_SAVED_STATE_KEY)
+        }
+    }
     DisposableEffect(services) {
         val onLocation: () -> Unit = {
             val runUpdate = {
@@ -1066,9 +1134,9 @@ fun AtlasMapScreen(
             services.heading.removeListener(onHeading)
         }
     }
-    val showTools = remember { mutableStateOf(false) }
-    val showChat = remember { mutableStateOf(false) }
-    val showMeshRoster = remember { mutableStateOf(false) }
+    val showTools = rememberSaveable { mutableStateOf(false) }
+    val showChat = rememberSaveable { mutableStateOf(false) }
+    val showMeshRoster = rememberSaveable { mutableStateOf(false) }
     val chatViewModel: GeoChatViewModel = viewModel { GeoChatViewModel(services) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1845,6 +1913,7 @@ fun AtlasMapScreen(
         onDismissAsset = {
             patentTapToken.incrementAndGet()
             selectedHistoricalAsset.value = null
+            savedAssetId.value = null
         },
         selectedDossier = selectedDossier,
         onDismissDossier = { selectedHistoricalDossier.value = null },

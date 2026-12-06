@@ -38,6 +38,15 @@ class MapBehavior(private val location: LocationService) {
         return intent
     }
 
+    /**
+     * Rotation restore (audit C8): the restored MapView already owns the
+     * camera, so the startup intent must never fire in this activity
+     * instance — not on the first style load, and not on a later style swap.
+     */
+    fun suppressStartupCamera() {
+        startupDone = true
+    }
+
     fun locate(currentZoom: Double, bearing: Double): LocateOutcome {
         location.ensureActive()
         val intent = myLocationIntent(

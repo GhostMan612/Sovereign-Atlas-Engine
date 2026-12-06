@@ -94,6 +94,16 @@ final class MapBehaviorTest {
     }
 
     @Test
+    fun suppressStartupCameraBlocksStartupIntent() {
+        // Rotation restore (audit C8): the restored MapView already owns the
+        // camera, so the startup intent must never fire in this activity —
+        // not on the first style load, and not on a later style swap.
+        val behavior = behavior(FakeBehaviorSource(seed = fix()))
+        behavior.suppressStartupCamera()
+        assertNull(behavior.startupCamera())
+    }
+
+    @Test
     fun locateAppliesValidFixWithZoomFloor() {
         val behavior = behavior(FakeBehaviorSource(seed = fix()))
         val outcome = behavior.locate(11.5, 30.0)
