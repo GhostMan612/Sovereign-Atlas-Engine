@@ -5,6 +5,7 @@
 
 package com.sovereignatlas.atlas.map
 
+import androidx.annotation.VisibleForTesting
 import com.google.gson.JsonObject
 import com.sovereignatlas.atlas.core.LngLat
 import com.sovereignatlas.atlas.geo.render.AtlasLayer
@@ -118,8 +119,17 @@ class MapLibreFeatureSink(
         source.setGeoJson(toMapLibre(features))
     }
 
-    /** The single conversion point between the two geometry vocabularies. */
-    private fun toMapLibre(collection: RenderFeatureCollection): FeatureCollection =
+    /**
+     * The single conversion point between the two geometry vocabularies.
+     *
+     * `internal`, not `private`, so the unit tests assert against THIS conversion
+     * instead of a duplicate of it (C9: the test file used to re-implement
+     * `toMapLibre` line-for-line in a helper, so a regression in the real
+     * conversion stayed green). `@VisibleForTesting` marks the widening as
+     * test-only; production callers still go through [replace].
+     */
+    @VisibleForTesting
+    internal fun toMapLibre(collection: RenderFeatureCollection): FeatureCollection =
         FeatureCollection.fromFeatures(collection.features.map { toMapLibre(it) })
 
     /**
@@ -139,7 +149,8 @@ class MapLibreFeatureSink(
      * source of truth" — it is "a tap must select the waypoint it hit." Two channels
      * that must agree is a real smell, so the handler logs when they disagree.
      */
-    private fun toMapLibre(feature: RenderFeature): Feature {
+    @VisibleForTesting
+    internal fun toMapLibre(feature: RenderFeature): Feature {
         val properties = toJsonProperties(feature.properties)
         properties.addProperty(PROPERTY_ID, feature.id)
         return Feature.fromGeometry(
