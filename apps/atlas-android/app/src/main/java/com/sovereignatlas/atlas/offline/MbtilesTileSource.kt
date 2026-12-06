@@ -21,6 +21,25 @@ interface MbtilesTileSource {
      */
     fun zoomRange(packName: String): IntRange? = null
 
+    /**
+     * The pack's raw `format` metadata value (`pbf`, `png`, `jpg`, ...), or
+     * null when the store cannot determine it (no such pack, unreadable
+     * file). Callers treat null as "not a vector pack" and fall back to the
+     * legacy `.png` behaviour; a store that never serves `.mbtiles` files
+     * keeps the default.
+     *
+     * Audit B8: the loopback server and the layer manager decide raster vs
+     * vector from this value instead of assuming `.png`.
+     */
+    fun packFormat(packName: String): String? = null
+
+    /**
+     * The pack's declared vector layer ids from its `vector_layers`
+     * metadata, in declared order; empty when the pack declares none or the
+     * store cannot determine them. Only meaningful for `format=pbf` packs.
+     */
+    fun vectorLayerIds(packName: String): List<String> = emptyList()
+
     fun shutdown()
 }
 
