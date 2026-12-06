@@ -79,7 +79,8 @@ The parsers' tests (`GeoJsonParserTest`, `KmlStreamingParserTest`,
 `ShapefileParserTest`, `LandPatentGeoJsonParserTest`, `HistoricalAssetTest`)
 stay in `:app`'s test tree. They test the moved classes through the
 module dependency, as `CompassMathTest` and `MgrsTest` already test
-`:atlas-sdk` classes from `:app`. CI (`.github/workflows/atlas.yaml`)
+`:atlas-sdk` classes from `:app`. CI (`.github/workflows/atlas-ci-safe.yml`,
+formerly `.github/workflows/atlas.yaml`, renamed in `90c4ca1`)
 runs `:app:testPlayDebugUnitTest` and `:app:testEnterpriseDebugUnitTest`
 only; tests moved into `:atlas-sdk` would leave CI.
 

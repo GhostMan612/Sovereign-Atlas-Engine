@@ -3,6 +3,7 @@ import groovy.json.JsonSlurper
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Signature
+import java.time.Instant
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -35,9 +36,16 @@ tasks.register('atlasDistributionGateTest') {
             def expected = [revision: 'a' * 40, sourceTree: 'b' * 64, pin: 'c' * 64,
                             flavor: 'sdk', inventories: [sdk: 'd' * 64, play: 'e' * 64, enterprise: 'f' * 64],
                             components: ['atlas-sdk', 'third.party:library:1']]
+            // Approval dates are relative to now: issued 1 day ago, expiring in
+            // 3 days — a 4-day window, inside the 7-day cap shared with the
+            // independent publisher (see validateDistributionEvidence). A fixed
+            // far-future expiry (previously 2099) would pass this gate while the
+            // publisher denies any window over 7 days.
+            def issuedAt = Instant.now().minusSeconds(86400).toString()
+            def expiresAt = Instant.now().plusSeconds(3 * 86400).toString()
             def data = [schema: 'atlas-distribution-approval/v1', reviewer: 'reviewer-a',
-                        approvedAt: '2026-01-01T00:00:00Z', recordId: 'review-record-1',
-                        expiresAt: '2099-01-01T00:00:00Z', revision: expected.revision,
+                        approvedAt: issuedAt, recordId: 'review-record-1',
+                        expiresAt: expiresAt, revision: expected.revision,
                         sourceTree: expected.sourceTree, pin: expected.pin, flavor: expected.flavor,
                         artifactSha256: sha(artifact.bytes), inventories: new LinkedHashMap(expected.inventories),
                         rights: ['atlas-sdk': [license: 'reviewed', disposition: 'PERMISSION', evidence: 'record-1'],
@@ -89,6 +97,10 @@ tasks.register('atlasDistributionGateTest') {
         expired.data.expiresAt = '2000-01-01T00:00:00Z'
         sign(expired, key)
         checkRejected('expired approval', expired)
+        def overlongWindow = fixture()
+        overlongWindow.data.expiresAt = Instant.parse(overlongWindow.data.approvedAt as String).plusSeconds(8 * 86400).toString()
+        sign(overlongWindow, key)
+        checkRejected('approval validity window over 7 days', overlongWindow)
         def malformedExpiry = fixture()
         malformedExpiry.data.expiresAt = 'tomorrow'
         sign(malformedExpiry, key)

@@ -30,8 +30,9 @@ downstream track (providers, offline, app) is blocked on this.
   code style (final-heavy, explicit types).
 - `tools/atlas_tool.dart` (stdlib only): `analyze`, `format-check`, `test`,
   `all` across packages + runner. One command replaces tribal knowledge.
-- `.github/workflows/atlas.yaml`: analyze + format-check + runner on push/PR.
-  Marked UNEXECUTED-ON-CI in this ADR (cannot run Actions from here; file
+- `.github/workflows/atlas-ci-safe.yml`: analyze + format-check + runner on push/PR.
+  (Formerly `.github/workflows/atlas.yaml`, renamed in `90c4ca1`; `atlas.yaml`
+  no longer exists.) Marked UNEXECUTED-ON-CI in this ADR (cannot run Actions from here; file
   presence claims nothing about green CI).
 
 ## 3. Consequences (as amended)
