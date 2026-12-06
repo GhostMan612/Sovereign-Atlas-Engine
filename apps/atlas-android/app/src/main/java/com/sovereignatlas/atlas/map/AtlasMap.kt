@@ -285,6 +285,9 @@ fun AtlasMapScreen(
     }
     val activeOfflineMap by services.maps.activeMap.collectAsState()
     val activeDem by services.maps.activeDem.collectAsState()
+    // B9: true once the session tile quota is exhausted; the banner in
+    // AtlasTelemetryHud offers a tap-to-reset while the server keeps 404ing.
+    val quotaExhausted by services.tiles.quotaExhausted.collectAsStateWithLifecycle(initialValue = false)
     val demStoreState = remember { mutableStateOf<DemTileStore?>(null) }
     val demDbState = remember { mutableStateOf<SQLiteDatabase?>(null) }
     LaunchedEffect(activeDem) {
@@ -516,6 +519,11 @@ fun AtlasMapScreen(
     // full setStyle (initial load or MBTiles swap). applyOnlineBase=false
     // skips the online/pack base so the MBTiles source survives.
     val onStyleLoaded: (Style, MapLibreMap, Boolean) -> Unit = { style, map, applyOnlineBase ->
+        // B9: a style reload is a map re-activation — the new style gets a
+        // fresh tile quota instead of inheriting what the previous style
+        // consumed in this app session. Without this, heavy panning/zooming
+        // silently blanked the basemap for the rest of the session.
+        services.tiles.resetQuota()
         styleRef.value = style
         mapLoading.value = false
         mapLoadingLabel.value = null
@@ -1740,6 +1748,8 @@ fun AtlasMapScreen(
             meshNodeCount = meshNodes.size,
             meshFrequencyBand = meshRadioInfo?.frequencyBand,
             onOpenMeshRoster = { showMeshRoster.value = true },
+            quotaExhausted = quotaExhausted,
+            onResetQuota = { services.tiles.resetQuota() },
             modifier = Modifier.align(Alignment.TopStart),
         )
         AtlasNavInstrumentHud(

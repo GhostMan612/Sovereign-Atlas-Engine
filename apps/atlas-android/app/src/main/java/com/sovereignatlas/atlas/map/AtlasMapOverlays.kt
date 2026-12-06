@@ -138,6 +138,13 @@ fun AtlasTelemetryHud(
     meshNodeCount: Int = 0,
     meshFrequencyBand: String? = null,
     onOpenMeshRoster: () -> Unit = {},
+    // B9: the session tile quota is exhausted, so the basemap is serving
+    // 404s. The pill names the cause (a blank map with no signal was the
+    // bug) and tapping it resets the quota; the next style reload resets
+    // it too. It stays visible until the quota clears — dismissing it
+    // while tiles are still refused would re-create the silent blank map.
+    quotaExhausted: Boolean = false,
+    onResetQuota: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -194,6 +201,16 @@ fun AtlasTelemetryHud(
                 text = OverscalePolicy.formatBadge(zoom, activeSourceMaxZoom),
                 textColor = Color(0xFFF4B85C),
                 borderColor = Color(0x80F4B85C),
+            )
+        }
+        if (quotaExhausted) {
+            HudTelemetryPill(
+                text = "OFFLINE TILE QUOTA EXHAUSTED • TAP TO RESET",
+                textColor = Color(0xFFF4B85C),
+                borderColor = Color(0x80F4B85C),
+                pulse = true,
+                reducedMotion = reducedMotion,
+                onClick = onResetQuota,
             )
         }
         when (losMode) {
