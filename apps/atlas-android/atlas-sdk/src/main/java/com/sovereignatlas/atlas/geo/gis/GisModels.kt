@@ -63,6 +63,17 @@ data class GisDataset(
     val isVisible: Boolean = true,
     val sourcePathOrUri: String? = null,
     val timestampEpochMs: Long = System.currentTimeMillis(),
+    // A5/A7: truncation signal. The vertex cap is a DoS guard; when it (or the
+    // oversized-placemark guard) drops input, the import must say so instead
+    // of reporting the partial count as complete. skippedVertices /
+    // skippedPlacemarks count only placemarks/vertices the parser actually
+    // observed being dropped; when the cap stops the stream mid-file the
+    // unread tail is uncounted, so the counts are lower bounds and
+    // `truncated` is the authoritative signal.
+    // (Same three fields as P15 / PR #38 — the merge needs a trivial dedup.)
+    val truncated: Boolean = false,
+    val skippedVertices: Int = 0,
+    val skippedPlacemarks: Int = 0,
 ) {
     fun toRenderFeatureCollection(): RenderFeatureCollection =
         RenderFeatureCollection(features.map { it.toRenderFeature() })
