@@ -401,22 +401,60 @@ fun ensureBaseTemplate(style: Style, template: String, minZoom: Int, maxZoom: In
     }
 }
 
+/**
+ * Removes the base layer and its source — and nothing else.
+ *
+ * C4 (P19): this used to also sweep every layer whose id starts with
+ * `historical-fill-` / `historical-line-`, which are the vector-pack base
+ * layers generated into the style JSON by [buildMbtilesStyleJson] and bound
+ * to the `atlas-offline` source. Any live base swap ([applyBaseSource])
+ * therefore silently deleted an active vector MBTiles base. The removal is
+ * now scoped to layers that actually belong to the base source
+ * ([isBaseOwnedLayer]): the raster base layer plus any layer reading from
+ * `atlas-base`. A layer that merely shares the prefix but reads from another
+ * source — the vector pack's fill/line layers read from `atlas-offline` —
+ * is left alone, so no re-install is needed after a swap. Layers are removed
+ * before the source so the source is never torn down while still referenced.
+ */
 fun removeBaseLayer(style: Style) {
-    if (style.getLayer(BASE_LAYER_ID) != null) {
-        style.removeLayer(BASE_LAYER_ID)
+    val ownedIds = style.layers
+        .filter { isBaseOwnedLayer(it.id, layerSourceId(it)) }
+        .map { it.id }
+    for (id in ownedIds) {
+        style.removeLayer(id)
     }
     if (style.getSource(BASE_SOURCE_ID) != null) {
         style.removeSource(BASE_SOURCE_ID)
     }
-    for (layer in style.layers) {
-        val id = layer.id
-        if (id.startsWith(AtlasLayerIds.HISTORICAL_FILL_PREFIX) ||
-            id.startsWith(AtlasLayerIds.HISTORICAL_LINE_PREFIX)
-        ) {
-            style.removeLayer(id)
-        }
+}
+
+/**
+ * Whether a layer belongs to the base and must go when the base is swapped:
+ * the raster base layer itself, or any layer reading from the base source.
+ * The id alone never decides — a `historical-fill-` / `historical-line-`
+ * layer bound to another source is not base-owned.
+ */
+internal fun isBaseOwnedLayer(layerId: String, sourceId: String?): Boolean {
+    return layerId == BASE_LAYER_ID || sourceId == BASE_SOURCE_ID
+}
+
+/**
+ * The source a layer reads from, or null when the layer has none / its type
+ * never binds to the base source. Only [FillLayer], [LineLayer] and
+ * [RasterLayer] expose a source id; the base [Layer] class exposes no
+ * `sourceId`, so the concrete types are matched explicitly. (The vector
+ * pack's fill/line layers read from `atlas-offline`, not the base source,
+ * so they are never base-owned — that is the point of the scoping.)
+ */
+private fun layerSourceId(layer: Layer): String? {
+    return when (layer) {
+        is FillLayer -> layer.sourceId
+        is LineLayer -> layer.sourceId
+        is RasterLayer -> layer.sourceId
+        else -> null
     }
 }
+
 
 fun syncHistoricalBlueprintLayers(
     style: Style,
