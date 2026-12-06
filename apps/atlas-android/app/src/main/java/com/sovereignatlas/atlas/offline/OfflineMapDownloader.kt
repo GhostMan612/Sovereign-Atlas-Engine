@@ -31,7 +31,14 @@ interface OfflineMapDownloader {
 
     /**
      * Fetches every tile in [record]'s zoom/x/y bounds into [dir], skipping tiles
-     * already present and non-empty.
+     * already present and verified against the SHA-256 recorded in
+     * `manifest.json` (a tile with no recorded hash — written by an older build
+     * — keeps the old non-empty check and has its hash adopted).
+     *
+     * Tiles are written to `<tile>.tmp` and atomically renamed into place, and
+     * `manifest.json` is rewritten after each tile lands, so a kill
+     * mid-download leaves no truncated tile behind. A tile that fails every
+     * one of its [TILE_DOWNLOAD_MAX_ATTEMPTS] attempts fails the pack.
      *
      * Mutates [record] as it goes — lifecycle transitions to downloading, then to
      * complete, cancelled, or failed, with `receivedTiles`/`receivedBytes` updated
