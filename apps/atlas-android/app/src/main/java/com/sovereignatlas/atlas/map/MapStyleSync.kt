@@ -7,6 +7,7 @@ package com.sovereignatlas.atlas.map
 
 import android.content.Context
 import android.graphics.Color
+import android.util.Log
 import com.sovereignatlas.atlas.AtlasServices
 import com.sovereignatlas.atlas.geo.gis.GisDataset
 import com.sovereignatlas.atlas.geo.AtlasAngles
@@ -422,8 +423,58 @@ fun ensureMbtilesPackLayer(style: Style, services: AtlasServices, packId: String
     val url = services.tiles.tileUrl(packId) ?: return
     val tileSet = TileSet("2.2.0", url)
     services.offline.lookup(packId)?.zMax?.let { tileSet.maxZoom = it.toFloat() }
+    if (url.endsWith(".pbf")) {
+        // A pbf pack cannot render through a raster source: its tiles are
+        // protobuf, so it mounts as a VectorSource with one fill/line layer
+        // per declared source layer (B8), with the same paint
+        // ensureVectorBaseTemplate uses for the active-map path. The URL
+        // already carries the `.pbf` extension — tileUrl decides it from
+        // the pack's `format` metadata — so this branch keys off the URL
+        // rather than repeating the lookup.
+        style.addSource(VectorSource(sourceId, tileSet))
+        val vectorLayerIds = services.tiles.vectorLayerIds(packId)
+        if (vectorLayerIds.isEmpty()) {
+            Log.w(
+                "MapStyleSync",
+                "Vector pack $packId declares no vector_layers; its source has " +
+                    "no layers and renders nothing.",
+            )
+        }
+        for (internalLayerId in vectorLayerIds) {
+            val fillLayerId = mbtilesLayerId(packId) + "-" + internalLayerId + "-fill"
+            if (style.getLayer(fillLayerId) == null) {
+                val fillLayer = FillLayer(fillLayerId, sourceId)
+                    .withSourceLayer(internalLayerId)
+                    .withProperties(
+                        PropertyFactory.fillColor("#4A90E2"),
+                        PropertyFactory.fillOpacity(0.4f),
+                    )
+                addPackLayer(style, fillLayer)
+            }
+            val lineLayerId = mbtilesLayerId(packId) + "-" + internalLayerId + "-line"
+            if (style.getLayer(lineLayerId) == null) {
+                val lineLayer = LineLayer(lineLayerId, sourceId)
+                    .withSourceLayer(internalLayerId)
+                    .withProperties(
+                        PropertyFactory.lineColor("#003366"),
+                        PropertyFactory.lineWidth(1.5f),
+                    )
+                addPackLayer(style, lineLayer)
+            }
+        }
+        return
+    }
     style.addSource(RasterSource(sourceId, tileSet))
     val layer = RasterLayer(mbtilesLayerId(packId), sourceId)
+    addPackLayer(style, layer)
+}
+
+/**
+ * Installs a pack layer below the waypoints when they exist, else on top —
+ * the one anchor rule for both the raster pack path and the vector pack
+ * path, so the two sit at the same Z.
+ */
+private fun addPackLayer(style: Style, layer: Layer) {
     if (style.getLayer(AtlasLayerIds.WAYPOINTS_LAYER) != null) {
         style.addLayerBelow(layer, AtlasLayerIds.WAYPOINTS_LAYER)
     } else {
@@ -433,8 +484,18 @@ fun ensureMbtilesPackLayer(style: Style, services: AtlasServices, packId: String
 
 fun removeMbtilesPackLayer(style: Style, packId: String) {
     val layerId = mbtilesLayerId(packId)
-    if (style.getLayer(layerId) != null) {
-        style.removeLayer(layerId)
+    // A vector pack mounts one fill + line layer per declared source layer,
+    // all sharing this pack's layer id as their prefix (B8); remove them
+    // with the raster layer. The `-fill` / `-line` suffix guard keeps a
+    // sibling pack whose id merely extends this one (e.g. `foo-bar` vs
+    // `foo`) from losing its own layer.
+    for (layer in style.layers.toList()) {
+        val id = layer.id
+        if (id == layerId ||
+            (id.startsWith("$layerId-") && (id.endsWith("-fill") || id.endsWith("-line")))
+        ) {
+            style.removeLayer(id)
+        }
     }
     val sourceId = mbtilesSourceId(packId)
     if (style.getSource(sourceId) != null) {
@@ -443,10 +504,14 @@ fun removeMbtilesPackLayer(style: Style, packId: String) {
 }
 
 fun mountedMbtilesSafeIds(style: Style): Set<String> {
-    return style.layers
+    // Derived from sources, not layers: a vector pack mounts one source with
+    // several layers, so a layer-derived id would carry a layer suffix and
+    // never match the pack's safe id (B8). One source per pack, so the
+    // source-derived set is exact.
+    return style.sources
         .map { it.id }
-        .filter { it.startsWith(AtlasLayerIds.MBTILES_LAYER_ID_PREFIX) }
-        .map { it.removePrefix(AtlasLayerIds.MBTILES_LAYER_ID_PREFIX) }
+        .filter { it.startsWith(AtlasLayerIds.MBTILES_SOURCE_ID_PREFIX) }
+        .map { it.removePrefix(AtlasLayerIds.MBTILES_SOURCE_ID_PREFIX) }
         .toSet()
 }
 

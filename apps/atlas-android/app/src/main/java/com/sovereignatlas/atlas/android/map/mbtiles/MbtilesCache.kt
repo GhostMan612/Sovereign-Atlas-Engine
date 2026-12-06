@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas.android.map.mbtiles
 
 import android.database.sqlite.SQLiteDatabase
+import com.sovereignatlas.atlas.core.parseVectorLayerIds
 import com.sovereignatlas.atlas.offline.MbtilesTile
 import com.sovereignatlas.atlas.offline.MbtilesTileSource
 import com.sovereignatlas.atlas.offline.xyzToTmsY
@@ -24,10 +25,23 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
     private val dbHandles = ConcurrentHashMap<String, SQLiteDatabase>()
-    private val mimeTypes = ConcurrentHashMap<String, String>()
+    private val packMetadata = ConcurrentHashMap<String, PackMetadata>()
     private val lock = Any()
 
-    override fun getTile(packName: String, z: Int, x: Int, y: Int): MbtilesTile? {
+    /**
+     * `format` / `vector_layers` read once per pack from its metadata table,
+     * plus the MIME type for its `format`. A pack whose metadata is missing
+     * or unparseable keeps the legacy `png` default (the pack is still
+     * served; rejecting it is the scanner's job, not the tile server's) and
+     * declares no vector layers.
+     */
+    private data class PackMetadata(
+        val format: String,
+        val vectorLayerIds: List<String>,
+        val mimeType: String,
+    )
+
+    private fun openDb(packName: String): SQLiteDatabase? {
         if (!packName.endsWith(".mbtiles")) return null
 
         val safeBaseDir = runCatching { baseDir.canonicalFile }.getOrNull() ?: return null
@@ -37,29 +51,46 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
             return null
         }
 
-        val db = dbHandles[packName] ?: synchronized(lock) {
+        return dbHandles[packName] ?: synchronized(lock) {
             dbHandles[packName] ?: runCatching {
                 SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
             }.getOrNull()?.also { dbHandles[packName] = it }
         }
+    }
 
-        if (db == null) return null
-
-        val mimeType = mimeTypes.getOrPut(packName) {
+    private fun metadataFor(packName: String): PackMetadata? {
+        val db = openDb(packName) ?: return null
+        return packMetadata.getOrPut(packName) {
             var format = "png"
+            var vectorLayersJson: String? = null
             runCatching {
-                db.rawQuery("SELECT value FROM metadata WHERE name = 'format'", null).use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        format = cursor.getString(0) ?: "png"
+                db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        when (cursor.getString(0)) {
+                            "format" -> format = cursor.getString(1) ?: "png"
+                            "vector_layers" -> vectorLayersJson = cursor.getString(1)
+                        }
                     }
                 }
             }
-            when (format.lowercase()) {
+            val mimeType = when (format.lowercase()) {
                 "pbf" -> "application/x-protobuf"
                 "jpg", "jpeg" -> "image/jpeg"
                 else -> "image/png"
             }
+            PackMetadata(format, parseVectorLayerIds(vectorLayersJson), mimeType)
         }
+    }
+
+    override fun packFormat(packName: String): String? = metadataFor(packName)?.format
+
+    override fun vectorLayerIds(packName: String): List<String> =
+        metadataFor(packName)?.vectorLayerIds ?: emptyList()
+
+    override fun getTile(packName: String, z: Int, x: Int, y: Int): MbtilesTile? {
+        val db = openDb(packName) ?: return null
+
+        val mimeType = metadataFor(packName)?.mimeType ?: "image/png"
 
         val tmsY = xyzToTmsY(z, y)
 
@@ -83,6 +114,6 @@ class MbtilesCache(private val baseDir: File) : MbtilesTileSource {
     override fun shutdown() {
         dbHandles.values.forEach { runCatching { it.close() } }
         dbHandles.clear()
-        mimeTypes.clear()
+        packMetadata.clear()
     }
 }
