@@ -621,7 +621,10 @@ class PackTileServer(
         val z = parts[1].toIntOrNull() ?: return null
         val x = parts[2].toIntOrNull() ?: return null
         val y = rawY.removeSuffix(tileExtension).toIntOrNull() ?: return null
-        if (z !in 0..28 || !isTileRef(parts[1]) || !isTileRef(parts[2])) return null
+        // The pack's own declared range, not a fixed window: a z past the
+        // pack's maxzoom is a 404 here and never reaches the store.
+        val zoomRange = store.zoomRange(parts[0]) ?: (0..28)
+        if (z !in zoomRange || !isTileRef(parts[1]) || !isTileRef(parts[2])) return null
         return store.getTile(parts[0], z, x, y)
     }
 

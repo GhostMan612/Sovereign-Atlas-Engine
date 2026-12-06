@@ -19,6 +19,16 @@ data class OfflineMap(
     val format: String = "pbf",
     val kind: OfflineMapKind = OfflineMapKind.VECTOR,
     val vectorLayerIds: List<String> = emptyList(),
+    /**
+     * Declared zoom range from the pack's `minzoom`/`maxzoom` metadata, and its
+     * `bounds` as [west, south, east, north]. Validated at scan time by
+     * [com.sovereignatlas.atlas.AndroidOfflineMapRepository]; every TileSet and
+     * tile lookup downstream must respect [minZoom]..[maxZoom] so a pack is
+     * never queried past the finest zoom it was built for.
+     */
+    val minZoom: Int = 0,
+    val maxZoom: Int = 16,
+    val bounds: List<Double> = emptyList(),
 )
 
 interface DemTileStore {
