@@ -46,7 +46,9 @@ sealed class SdkResult<out T> {
 }
 
 object AtlasSdk {
-    const val VERSION: String = "1.0.0"
+    // P25 (D4): generated from the single version source
+    // (atlasVersionName in gradle.properties) by :atlas-sdk:generateSdkVersion.
+    const val VERSION: String = SdkVersion.VERSION
 
     object Spatial {
         fun distanceMeters(from: AtlasCoordinate, to: AtlasCoordinate): Double {

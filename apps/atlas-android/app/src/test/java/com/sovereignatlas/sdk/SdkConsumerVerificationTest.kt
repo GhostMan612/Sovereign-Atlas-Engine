@@ -27,7 +27,10 @@ class SdkConsumerVerificationTest {
 
     @Test
     fun sdkVersionIsStableAndPublished() {
-        assertEquals("1.0.0", AtlasSdk.VERSION)
+        // P25 (D4): the value is asserted against the single version source
+        // by VersionContractTest; only the shape is pinned here so a version
+        // bump does not need a second edit in every consumer test.
+        assertTrue(AtlasSdk.VERSION.matches(Regex("\\d+\\.\\d+\\.\\d+")))
     }
 
     @Test

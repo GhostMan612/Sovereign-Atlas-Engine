@@ -3,7 +3,29 @@ plugins {
     id 'org.jetbrains.kotlin.jvm' version '2.1.0'
 }
 
-def atlasSdkVersion = providers.gradleProperty('atlasSdkVersion').getOrElse('1.1.0')
+// P25 (D4) — the SDK version comes from the single source,
+// apps/atlas-android/gradle.properties (atlasVersionName), when this build
+// runs inside the repo checkout; -PatlasSdkVersion still overrides it.
+// CI's sdk-consumer-maven job copies samples/sdk-consumer/ alone into an
+// isolated directory, out of reach of gradle.properties, so the hardcoded
+// fallback below is the last resort for that isolated run only. It must
+// equal atlasVersionName — :verifyVersionContract fails the build if it
+// drifts — and the workflow half of P25 passes -PatlasSdkVersion=$VERSION
+// into the isolated run so the fallback is never load-bearing in CI.
+def atlasVersionPropsFile = file('../../apps/atlas-android/gradle.properties')
+def singleSourceVersion = null
+if (atlasVersionPropsFile.isFile()) {
+    def atlasVersionProps = new Properties()
+    atlasVersionPropsFile.withInputStream { stream -> atlasVersionProps.load(stream) }
+    singleSourceVersion = atlasVersionProps.getProperty('atlasVersionName')?.trim()
+    if (singleSourceVersion != null && !(singleSourceVersion ==~ /\d+\.\d+\.\d+/)) {
+        throw new GradleException("P25: atlasVersionName in ${atlasVersionPropsFile} must be SemVer X.Y.Z, got '${singleSourceVersion}'")
+    }
+}
+def atlasSdkVersion = providers.gradleProperty('atlasSdkVersion').getOrElse(singleSourceVersion ?: '1.1.0')
+if (!(atlasSdkVersion ==~ /\d+\.\d+\.\d+/)) {
+    throw new GradleException("P25: resolved atlas-sdk version '${atlasSdkVersion}' must be SemVer X.Y.Z")
+}
 def rawRepo = providers.gradleProperty('atlasSdkRepo').orNull ?: providers.environmentVariable('ATLAS_SDK_REPO').orNull
 def resolvedRepoPath = (rawRepo != null && !rawRepo.trim().isEmpty()) ? {
     def candidate = new File(rawRepo.trim())
