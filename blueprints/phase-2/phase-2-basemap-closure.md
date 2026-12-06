@@ -13,8 +13,9 @@
 - **ADR-002** workspace harness: 12 minimal pubspecs (offline `pub get`
   verified), root `analysis_options.yaml` (inline strict rules — surfaced 6
   latent runner issues, all fixed, none weakened), `tools/atlas_tool.dart`
-  (`analyze|format-check|test|all`), `.github/workflows/atlas.yaml`
-  (marked UNEXECUTED-ON-CI, honestly). DEC-016 partially resolved
+  (`analyze|format-check|test|all`), `.github/workflows/atlas-ci-safe.yml`
+  (formerly `.github/workflows/atlas.yaml`, renamed in `90c4ca1`;
+  marked UNEXECUTED-ON-CI, honestly). DEC-016 partially resolved
   (package: migration + Melos + CI-green stay OPEN).
 - **ADR-003** `atlas_providers` package (core + provider_api + tiles edges):
   endpoint/policy/registry/operations/attribution. Transport = dart:io

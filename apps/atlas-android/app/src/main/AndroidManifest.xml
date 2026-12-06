@@ -10,6 +10,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: justified, Play-restricted.
+         The exemption keeps the foreground AtlasTacticalService alive under Doze
+         while it records GPS tracks and runs the tactical mesh radio:
+         MainActivity.requestBatteryExemptionAndStartService() requests it before
+         starting the service (reached at app launch via onCreate ->
+         initializeTacticalMesh, after the location/notification permission
+         steps), and TracksDialog re-offers it while a track is recording so the
+         OS does not stop recording mid-track. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
