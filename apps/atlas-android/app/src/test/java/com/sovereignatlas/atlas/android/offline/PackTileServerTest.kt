@@ -53,8 +53,8 @@ private fun get(url: String): Pair<Int, ByteArray> {
 }
 
 private class FakeMbtiles(
-    val fn: (String, Int, Int, Int) -> MbtilesTile?,
     var range: IntRange? = null,
+    val fn: (String, Int, Int, Int) -> MbtilesTile?,
 ) : MbtilesTileSource {
     val seen = mutableListOf<String>()
     var shutdownCalls = 0
