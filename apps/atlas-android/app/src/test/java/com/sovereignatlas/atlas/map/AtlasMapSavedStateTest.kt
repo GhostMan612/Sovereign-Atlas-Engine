@@ -5,6 +5,7 @@
 
 package com.sovereignatlas.atlas.map
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.sovereignatlas.atlas.core.HistoricalRecord
 import com.sovereignatlas.atlas.core.LngLat
 import com.sovereignatlas.atlas.core.knowledge.ConfidenceScore
@@ -23,6 +24,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+
+// Saver.save is a SaverScope extension, so tests drive it from a scope that
+// accepts every value; canBeSaved is a registry concern, not a saver concern.
+private val saverScope = object : SaverScope {
+    override fun canBeSaved(value: Any): Boolean = true
+}
 
 /**
  * Rotation survival (audit C8 / plan P21): the savers are the only part of
@@ -76,14 +83,20 @@ final class AtlasMapSavedStateTest {
 
     @Test
     fun recordSaverRoundTrips() {
-        val saved = HistoricalRecordFlowSaver.save(MutableStateFlow<HistoricalRecord?>(record()))
+        val saved = with(saverScope) {
+            HistoricalRecordFlowSaver.save(MutableStateFlow<HistoricalRecord?>(record()))
+        }
         val restored = HistoricalRecordFlowSaver.restore(saved!!)
         assertEquals(record(), restored?.value)
     }
 
     @Test
     fun recordSaverNullStaysNull() {
-        assertNull(HistoricalRecordFlowSaver.save(MutableStateFlow<HistoricalRecord?>(null)))
+        assertNull(
+            with(saverScope) {
+                HistoricalRecordFlowSaver.save(MutableStateFlow<HistoricalRecord?>(null))
+            }
+        )
     }
 
     @Test
@@ -95,7 +108,7 @@ final class AtlasMapSavedStateTest {
     fun dossierSaverRoundTrips() {
         val index = HistoricalKnowledgeIndex().also { it.insert(dossier()) }
         val saver = historicalDossierFlowSaver(index)
-        val saved = saver.save(MutableStateFlow<HistoricalDossier?>(dossier()))
+        val saved = with(saverScope) { saver.save(MutableStateFlow<HistoricalDossier?>(dossier())) }
         val restored = saver.restore(saved!!)
         assertEquals(dossier(), restored?.value)
     }
@@ -103,7 +116,11 @@ final class AtlasMapSavedStateTest {
     @Test
     fun dossierSaverNullStaysNull() {
         val index = HistoricalKnowledgeIndex().also { it.insert(dossier()) }
-        assertNull(historicalDossierFlowSaver(index).save(MutableStateFlow<HistoricalDossier?>(null)))
+        assertNull(
+            with(saverScope) {
+                historicalDossierFlowSaver(index).save(MutableStateFlow<HistoricalDossier?>(null))
+            }
+        )
     }
 
     @Test
@@ -118,7 +135,7 @@ final class AtlasMapSavedStateTest {
     fun gisSaverRoundTrips() {
         val repository = InMemoryGisRepository().also { it.addDataset(dataset()) }
         val saver = gisFeatureSelectionSaver(repository)
-        val saved = saver.save(feature() to "Survey pins")
+        val saved = with(saverScope) { saver.save(feature() to "Survey pins") }
         val restored = saver.restore(saved!!)
         assertEquals(feature() to "Survey pins", restored)
     }
@@ -126,7 +143,7 @@ final class AtlasMapSavedStateTest {
     @Test
     fun gisSaverNullStaysNull() {
         val repository = InMemoryGisRepository().also { it.addDataset(dataset()) }
-        assertNull(gisFeatureSelectionSaver(repository).save(null))
+        assertNull(with(saverScope) { gisFeatureSelectionSaver(repository).save(null) })
     }
 
     @Test
