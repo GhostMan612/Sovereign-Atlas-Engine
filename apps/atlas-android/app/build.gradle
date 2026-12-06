@@ -40,10 +40,13 @@ android {
     // "ndk;28.2.13676358"); unit-test-only jobs do not need it.
     ndkVersion = "28.2.13676358"
 
-    def versionNameOverride = (project.findProperty("ATLAS_VERSION_NAME") ?: System.getenv("ATLAS_VERSION_NAME"))?.toString()?.trim()
-    def versionCodeOverrideRaw = (project.findProperty("ATLAS_VERSION_CODE") ?: System.getenv("ATLAS_VERSION_CODE"))?.toString()?.trim()
-    def resolvedVersionName = (versionNameOverride != null && !versionNameOverride.isEmpty()) ? versionNameOverride : "1.0"
-    def resolvedVersionCode = (versionCodeOverrideRaw != null && !versionCodeOverrideRaw.isEmpty()) ? versionCodeOverrideRaw.toInteger() : 1
+    // P25 (D4): versionName/versionCode resolve from the single source
+    // (atlasVersionName/atlasVersionCode in gradle.properties); the
+    // ATLAS_VERSION_NAME / ATLAS_VERSION_CODE overrides still win. The
+    // resolvers in the root build.gradle validate both and fail the build
+    // with a clear message instead of a raw NumberFormatException.
+    def resolvedVersionName = rootProject.ext.resolveAtlasVersionName()
+    def resolvedVersionCode = rootProject.ext.resolveAtlasVersionCode()
 
     defaultConfig {
         applicationId = "com.sovereignatlas.atlas"

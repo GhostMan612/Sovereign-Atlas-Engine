@@ -17,4 +17,99 @@ plugins {
     id 'com.squareup.wire' version '6.4.7' apply false
 }
 
+// P25 (D4) — single source of truth for versions. The values live in
+// gradle.properties (atlasVersionName / atlasVersionCode) and are consumed by
+// :app (versionName/versionCode), :atlas-sdk (publication version + generated
+// AtlasSdk.VERSION), and the standalone sample consumer
+// (samples/sdk-consumer/build.gradle reads the same file).
+// ATLAS_VERSION_NAME / ATLAS_VERSION_CODE (-P or env) still override the
+// defaults for release builds. Both resolvers fail the build at configuration
+// time with a clear message on a missing, non-numeric, or out-of-range value
+// instead of throwing a raw NumberFormatException at packaging time.
+// NOTE: nothing here enforces that versionCode increments against the last
+// release — there is no tag-triggered release pipeline or stored previous
+// code to compare against (audit D4). Bumping the single source is now one
+// deliberate edit, and the contract task below fails the build if the
+// resolved versions ever disagree again.
+ext.resolveAtlasVersionName = {
+    def override = (project.findProperty('ATLAS_VERSION_NAME') ?: System.getenv('ATLAS_VERSION_NAME'))?.toString()?.trim()
+    def base = (project.findProperty('atlasVersionName') ?: '').toString().trim()
+    def name = (override != null && !override.isEmpty()) ? override : base
+    if (!(name ==~ /\d+\.\d+\.\d+/)) {
+        throw new GradleException("P25: invalid atlas version name '${name}': expected SemVer X.Y.Z " +
+            "(atlasVersionName in gradle.properties or ATLAS_VERSION_NAME override)")
+    }
+    return name
+}
+ext.resolveAtlasVersionCode = {
+    def overrideRaw = (project.findProperty('ATLAS_VERSION_CODE') ?: System.getenv('ATLAS_VERSION_CODE'))?.toString()?.trim()
+    def base = (project.findProperty('atlasVersionCode') ?: '').toString().trim()
+    def text = (overrideRaw != null && !overrideRaw.isEmpty()) ? overrideRaw : base
+    int code
+    try {
+        code = Integer.parseInt(text)
+    } catch (NumberFormatException ignored) {
+        throw new GradleException("P25: invalid atlas version code '${text}': expected a positive integer " +
+            "(atlasVersionCode in gradle.properties or ATLAS_VERSION_CODE override)")
+    }
+    if (code < 1 || code > 2100000000) {
+        throw new GradleException("P25: invalid atlas version code ${code}: expected 1..2100000000 (Android maximum)")
+    }
+    return code
+}
+
+// P25 (D4) — contract task (Gradle side): asserts the app, the SDK
+// publication, and the standalone sample consumer all resolve to the single
+// version source. The runtime half (AtlasSdk.VERSION) is asserted by
+// VersionContractTest in :atlas-sdk. Runs with every unit-test task (see the
+// subprojects block below), so CI's verify job executes it without a
+// workflow change — workflow edits are the Glenn-applies half of P25.
+tasks.register('verifyVersionContract') {
+    group = 'verification'
+    description = 'P25 (D4): asserts app, SDK, and sample consumer agree on the single version source.'
+    inputs.property('atlasVersionName', rootProject.ext.resolveAtlasVersionName())
+    inputs.property('atlasVersionCode', rootProject.ext.resolveAtlasVersionCode())
+    doLast {
+        def name = rootProject.ext.resolveAtlasVersionName()
+        def code = rootProject.ext.resolveAtlasVersionCode()
+
+        def sdkVersion = project(':atlas-sdk').publishing.publications.getByName('mavenJava').version
+        if (sdkVersion != name) {
+            throw new GradleException("P25: :atlas-sdk publication version '${sdkVersion}' != single source '${name}'")
+        }
+
+        def appConfig = project(':app').android.defaultConfig
+        if (appConfig.versionName != name) {
+            throw new GradleException("P25: :app versionName '${appConfig.versionName}' != single source '${name}'")
+        }
+        if (appConfig.versionCode != code) {
+            throw new GradleException("P25: :app versionCode ${appConfig.versionCode} != single source ${code}")
+        }
+
+        // The standalone consumer is a separate build (its own settings.gradle)
+        // and cannot be resolved in-process here: assert its build file reads
+        // the single source, and that its isolated-copy fallback (needed
+        // because CI copies samples/sdk-consumer/ alone, out of reach of
+        // gradle.properties) still equals the single source.
+        def consumerBuild = rootProject.file('../samples/sdk-consumer/build.gradle')
+        if (!consumerBuild.isFile()) {
+            throw new GradleException("P25: samples consumer build file not found: ${consumerBuild}")
+        }
+        def consumerText = consumerBuild.text
+        if (!consumerText.contains('atlasVersionName') || !consumerText.contains('gradle.properties')) {
+            throw new GradleException('P25: samples/sdk-consumer/build.gradle no longer reads the single version source (atlasVersionName in apps/atlas-android/gradle.properties)')
+        }
+        def fallback = (consumerText =~ /\?:\s*['"](\d+\.\d+\.\d+)['"]/)
+        if (fallback.find() && fallback.group(1) != name) {
+            throw new GradleException("P25: samples consumer isolated-copy fallback '${fallback.group(1)}' != single source '${name}'")
+        }
+    }
+}
+
+subprojects {
+    tasks.withType(Test).configureEach {
+        dependsOn(rootProject.tasks.named('verifyVersionContract'))
+    }
+}
+
 apply from: 'distribution-gate.gradle'

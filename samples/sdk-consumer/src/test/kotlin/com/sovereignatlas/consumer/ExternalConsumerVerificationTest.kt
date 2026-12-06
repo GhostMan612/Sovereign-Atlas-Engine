@@ -37,12 +37,18 @@ class ExternalConsumerVerificationTest {
 
     @Test
     fun externalConsumerCanVerifySdkVersion() {
-        assertEquals("1.0.0", AtlasSdk.VERSION)
+        // P25 (D4): the runtime constant must equal the artifact version
+        // this consumer resolved (from the single source, via the system
+        // property the Gradle test task sets) — no hardcoded expectation.
+        val expectedVersion = System.getProperty("atlas.expectedSdkArtifactVersion")
+            ?: error("atlas.expectedSdkArtifactVersion system property not set by the Gradle test task")
+        assertEquals(expectedVersion, AtlasSdk.VERSION)
     }
 
     @Test
     fun externalConsumerLoadsPublishedBinaryJarArtifact() {
-        val expectedVersion = System.getProperty("atlas.expectedSdkArtifactVersion") ?: "1.1.0"
+        val expectedVersion = System.getProperty("atlas.expectedSdkArtifactVersion")
+            ?: error("atlas.expectedSdkArtifactVersion system property not set by the Gradle test task")
         val classesToCheck = listOf(
             AtlasSdk::class.java,
             GeoJsonParser::class.java,

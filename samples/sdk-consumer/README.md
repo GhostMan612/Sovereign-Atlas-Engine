@@ -8,7 +8,7 @@ Standalone pure-JVM Gradle consumer that resolves **`com.sovereignatlas:atlas-sd
 - **JDK:** `17+` (verified with JDK `21`)
 - **Java bytecode target:** `17` (`sourceCompatibility = targetCompatibility = 17`)
 - **Kotlin Gradle Plugin & JVM target:** `2.1.0` (`jvmTarget = "17"`)
-- **Published artifact coordinates:** `com.sovereignatlas:atlas-sdk:1.1.0` (while `AtlasSdk.VERSION` runtime facade constant remains `"1.0.0"` per `DEC-024`)
+- **Published artifact coordinates:** `com.sovereignatlas:atlas-sdk:1.1.0` — the version comes from the single source, `atlasVersionName` in `apps/atlas-android/gradle.properties` (P25/D4); `AtlasSdk.VERSION` is generated from the same source. Override with `-PatlasSdkVersion=<version>`.
 
 ## Standalone Verification (Isolated Directory + Temporary Maven Repo)
 
