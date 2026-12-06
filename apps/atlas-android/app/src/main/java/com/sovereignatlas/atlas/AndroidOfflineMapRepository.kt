@@ -9,6 +9,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import com.sovereignatlas.atlas.android.offline.canonicalPackDirectory
 import com.sovereignatlas.atlas.core.parseVectorLayerIds
 import com.sovereignatlas.atlas.offline.OfflineMap
 import com.sovereignatlas.atlas.offline.OfflineMapKind
@@ -37,7 +38,10 @@ class AndroidOfflineMapRepository(
 
     override suspend fun scanForMaps() {
         val maps = withContext(ioDispatcher) {
-            val dir = context.getExternalFilesDir("mbtiles") ?: return@withContext emptyList()
+            // G2: the Maps tab scans the same canonical pack directory the tile
+            // cache and the layer-manager scanner read (B2). Do not hard-code
+            // the directory here — the three must never disagree again.
+            val dir = context.canonicalPackDirectory()
             dir.listFiles { file -> file.extension == "mbtiles" }
                 ?.mapNotNull { validateMbtiles(it) }
                 ?.sortedBy { it.name }
