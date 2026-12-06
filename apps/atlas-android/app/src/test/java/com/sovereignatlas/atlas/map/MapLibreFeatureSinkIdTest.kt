@@ -34,23 +34,27 @@ final class MapLibreFeatureSinkIdTest {
 
     private val sink = MapLibreFeatureSink { null }
 
-    /**
-     * The conversion under test, reached without a live `Style`.
-     *
-     * `MapLibreFeatureSink` needs a Style only to write to a source. The id mapping
-     * happens before that, so it is exercised here through a null style — which also
-     * proves the sink does not touch the style before it has built the feature.
-     */
-    private fun convert(features: List<RenderFeature>) =
-        RenderFeatureCollection(features)
-
     @Test
     fun thePureIdIsNotBlank() {
-        val feature = RenderFeature(
-            geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
-            id = "wp-1",
+        // Was a fixture-only assertion that never touched the sink: it checked the
+        // id on the RenderFeature it had just built. Now it converts through the
+        // production sink and asserts the id survives on the MapLibre feature —
+        // the root id is what queryRenderedFeatures returns to the tap handler.
+        val converted = sink.toMapLibre(
+            RenderFeature(
+                geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
+                id = "wp-1",
+            ),
         )
-        assertTrue("the fixture id must be non-blank", feature.id.isNotBlank())
+
+        assertTrue("the converted root id must be non-blank", !converted.id().isNullOrBlank())
+        // The deleted helper hardcoded a point with longitude and latitude swapped
+        // (44.9, -93.1) and ignored the feature's geometry entirely. The production
+        // conversion must carry the feature's own coordinates through in order:
+        // Minneapolis is longitude -93.1, latitude 44.9.
+        val point = converted.geometry() as org.maplibre.geojson.Point
+        assertEquals(-93.1, point.longitude(), 0.0)
+        assertEquals(44.9, point.latitude(), 0.0)
     }
 
     @Test
@@ -59,7 +63,7 @@ final class MapLibreFeatureSinkIdTest {
         // `Feature.fromGeometry(geometry, properties, id)` is the three-argument
         // overload where the String is the ROOT id — probed with atlas_maplibre_probe
         // rather than assumed, since the overload set also includes a BoundingBox.
-        val converted = featureFrom(
+        val converted = sink.toMapLibre(
             RenderFeature(
                 geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
                 id = "wp-select-me",
@@ -81,7 +85,7 @@ final class MapLibreFeatureSinkIdTest {
         //
         // The cost of two channels is that they must AGREE. The tap handler logs when
         // they disagree, and this test pins both to the same value.
-        val converted = featureFrom(
+        val converted = sink.toMapLibre(
             RenderFeature(
                 geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
                 id = "wp-both",
@@ -101,7 +105,7 @@ final class MapLibreFeatureSinkIdTest {
         // A mapper that put its own "id" property in would have been overwritten by
         // the first-class field, which is the correct precedence: the field is the
         // model's identity and a property called id is a coincidence of naming.
-        val converted = featureFrom(
+        val converted = sink.toMapLibre(
             RenderFeature(
                 geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
                 id = "wp-authoritative",
@@ -124,34 +128,37 @@ final class MapLibreFeatureSinkIdTest {
         // The end-to-end shape of the bug: a collection of real mappers' output must
         // yield features whose root ids are all non-blank, because that is exactly
         // what the tap handler iterates.
+        //
+        // Was asserted over an identity `convert()` helper that wrapped the list in
+        // a RenderFeatureCollection and returned it unchanged — the collection
+        // conversion itself was never exercised. Now it goes through the production
+        // collection overload of `toMapLibre`.
         val ids = listOf("wp-a", "wp-b", "wp-c")
 
-        val converted = convert(
-            ids.map {
-                RenderFeature(
-                    geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
-                    id = it,
-                )
-            },
+        val converted = sink.toMapLibre(
+            RenderFeatureCollection(
+                ids.map {
+                    RenderFeature(
+                        geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
+                        id = it,
+                    )
+                },
+            ),
         )
 
-        assertEquals(3, converted.size)
-        for (id in ids) {
-            val feature = featureFrom(
-                RenderFeature(
-                    geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
-                    id = id,
-                ),
-            )
-            assertEquals(id, feature.id())
-            assertTrue("a blank id cannot be selected", !feature.id().isNullOrBlank())
+        val features = converted.features()
+        assertNotNull("the conversion must yield features", features)
+        assertEquals(3, features!!.size)
+        for ((index, id) in ids.withIndex()) {
+            assertEquals(id, features[index].id())
+            assertTrue("a blank id cannot be selected", !features[index].id().isNullOrBlank())
         }
     }
 
     @Test
     fun aMarkerUidIsTheRootIdSoAMeshMarkerIsSelectable() {
         // CotMarker.uid was also demoted to a first-class field by the same change.
-        val converted = featureFrom(
+        val converted = sink.toMapLibre(
             RenderFeature(
                 geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
                 id = "m-42",
@@ -174,7 +181,7 @@ final class MapLibreFeatureSinkIdTest {
         // A feature can carry an id AND properties. They are different channels and
         // the style expression reads the latter while the tap handler reads the
         // former; conflating them is what broke selection.
-        val converted = featureFrom(
+        val converted = sink.toMapLibre(
             RenderFeature(
                 geometry = RenderGeometry.Point(LngLat(longitude = -93.1, latitude = 44.9)),
                 id = "wp-props",
@@ -227,33 +234,4 @@ final class MapLibreFeatureSinkIdTest {
         )
     }
 
-    /**
-     * The one production line under test: pure feature to MapLibre feature.
-     *
-     * Duplicated rather than reached reflectively. `MapLibreFeatureSink` keeps this
-     * private on purpose — it is the single translation point, and a test that
-     * reflected into it would break on any rename while asserting nothing about
-     * behaviour. The call is identical to the production one, and the assertions
-     * above are what matter: root id present, property bag clean.
-     */
-    private fun featureFrom(feature: RenderFeature) =
-        org.maplibre.geojson.Feature.fromGeometry(
-            org.maplibre.geojson.Point.fromLngLat(44.9, -93.1),
-            com.google.gson.JsonObject().apply {
-                for ((key, value) in feature.properties) {
-                    when (value) {
-                        is com.sovereignatlas.atlas.geo.render.RenderProperty.Text ->
-                            addProperty(key, value.value)
-                        is com.sovereignatlas.atlas.geo.render.RenderProperty.Number ->
-                            addProperty(key, value.value)
-                        is com.sovereignatlas.atlas.geo.render.RenderProperty.Flag ->
-                            addProperty(key, value.value)
-                    }
-                }
-                // Mirrors MapLibreFeatureSink.toMapLibre exactly, including the
-                // first-class id winning over a property of the same name.
-                addProperty(MapLibreFeatureSink.PROPERTY_ID, feature.id)
-            },
-            feature.id,
-        )
 }
