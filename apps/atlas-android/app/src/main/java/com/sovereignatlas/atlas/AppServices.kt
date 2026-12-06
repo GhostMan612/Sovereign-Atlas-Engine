@@ -6,6 +6,7 @@
 package com.sovereignatlas.atlas
 
 import android.content.Context
+import android.util.Log
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.sovereignatlas.atlas.android.AndroidImageDecoder
 import com.sovereignatlas.atlas.android.comms.AtakBroadcaster
@@ -36,7 +37,9 @@ import com.sovereignatlas.atlas.geo.location.LocationEngine
 import com.sovereignatlas.atlas.geo.routing.RoutingState
 import com.sovereignatlas.atlas.offline.OfflineStore
 import com.sovereignatlas.atlas.offline.PACK_JOURNAL_DIR
+import com.sovereignatlas.atlas.offline.migrateLegacyPackFiles
 import com.sovereignatlas.atlas.android.offline.PackTileServer
+import com.sovereignatlas.atlas.android.offline.canonicalPackDirectory
 import com.sovereignatlas.atlas.offline.LocalTileServer
 import com.sovereignatlas.atlas.offline.mbtiles.DefaultMbtilesScanner
 import com.sovereignatlas.atlas.offline.mbtiles.MbtilesScanner
@@ -62,6 +65,7 @@ import com.sovereignatlas.atlas.layers.compositor.LayerDescriptor
 import com.sovereignatlas.atlas.layers.compositor.LayerType
 import java.io.File
 import java.util.UUID
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,18 +85,32 @@ class AppServices(private val context: Context) {
     // The composition root is the ONE place that names PackTileServer. Everything
     // downstream sees LocalTileServer (ADR-006), so Phase 2 can relocate the
     // socket implementation to android/ without touching a single caller.
+    //
+    // Two directories, on purpose, and they must not be confused:
+    // - `packsDir` below stays on the internal journal directory
+    //   (`filesDir/offline_packs`) because the server serves the download
+    //   journal's per-pack tile directories (`pack-*/<z>/<x>/<y>.png`, written
+    //   by the downloader through `OfflineStore.packDir`) and the `dem/`
+    //   fallback — not `.mbtiles` files.
+    // - `.mbtiles` files live in the canonical external pack directory
+    //   (decision G2, audit finding B2) and are served through `mbtilesStore`.
+    //   The cache, the layer-manager scanner and the Maps-tab repository all
+    //   resolve that directory through `canonicalPackDirectory()`, so a pack
+    //   listed in either UI is servable by the cache. Before G2 the cache
+    //   read the internal journal directory while the repository scanned the
+    //   external one, and every tile request 404'd.
     val tiles: LocalTileServer = PackTileServer(
         packsDir = { File(appContext.filesDir, PACK_JOURNAL_DIR) },
     ).also { server ->
         // Single root, on purpose: MbtilesCache's containment guard is what stops a
-        // pack name from walking out of the journal. Historical Sanborn packs live in
-        // external storage and are read by MapLibre's own mbtiles:// scheme, not
-        // through this server.
-        server.mbtilesStore = MbtilesCache(File(appContext.filesDir, PACK_JOURNAL_DIR))
+        // pack name from walking out of the pack directory. Historical Sanborn packs
+        // live in external storage and are read by MapLibre's own mbtiles:// scheme,
+        // not through this server.
+        server.mbtilesStore = MbtilesCache(appContext.canonicalPackDirectory())
     }
 
     val mbtilesScanner: MbtilesScanner = DefaultMbtilesScanner(
-        packsDir = { File(appContext.filesDir, PACK_JOURNAL_DIR) },
+        packsDir = { appContext.canonicalPackDirectory() },
         metadataReader = AndroidMetadataReader(),
     )
 
@@ -530,6 +548,40 @@ class AppServices(private val context: Context) {
 
     fun start() {
         offline.restore()
+        migrateLegacyPacks()
         tiles.start()
+    }
+
+    /**
+     * One-time G2 migration: copy `.mbtiles` files users already have in the
+     * legacy internal journal directory into the canonical external pack
+     * directory, so packs that predate the unification keep serving.
+     *
+     * Runs on a daemon background thread: `start()` is called from
+     * `Application.onCreate` on the main thread, and a pack copy can be
+     * hundreds of megabytes. No ordering hazard — the cache opens pack files
+     * lazily per request and never caches a failed open, and the migration
+     * copies through a temporary name, so a tile request either sees no file
+     * yet (404, retried later) or the complete migrated file.
+     */
+    private fun migrateLegacyPacks() {
+        val legacyDir = File(appContext.filesDir, PACK_JOURNAL_DIR)
+        val canonicalDir = appContext.canonicalPackDirectory()
+        thread(isDaemon = true, name = "atlas-pack-migration") {
+            val result = runCatching { migrateLegacyPackFiles(legacyDir, canonicalDir) }.getOrNull()
+            if (result == null) {
+                Log.w("PackMigration", "legacy pack migration failed unexpectedly; packs left in place")
+                return@thread
+            }
+            if (result.canonicalUnavailable) {
+                Log.w("PackMigration", "canonical pack directory unavailable; legacy packs left in place")
+                return@thread
+            }
+            result.copied.forEach { Log.i("PackMigration", "migrated legacy pack $it") }
+            result.skippedConflicts.forEach {
+                Log.w("PackMigration", "not overwriting existing pack $it (differs from legacy copy)")
+            }
+            result.failed.forEach { Log.w("PackMigration", "failed to migrate legacy pack $it") }
+        }
     }
 }
