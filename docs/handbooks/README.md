@@ -187,3 +187,13 @@ Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent workin
 Fit here: Atlas reads MBTiles through raw SQLiteDatabase plus SQLDelight. Pack 3's 5 production PRAGMAs + Pack 5's WAL/lock rules are the B14 fix shape (no WAL/busy-timeout on cache open).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/sql-sqlite-master-handbook-notes.md` on Phoenix's side.
+
+# Testing & QA Complete 10-Pack Masterbook (v1.2 Patched) (Dec 2026)
+
+Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `testing_qa_master_complete_masterbook_v1_2_25_jlae.pdf` — Testing & QA Complete 10-Pack Masterbook (v1.2 Patched), all 10 packs, 21 pp (Test Pyramid, Unit Tests & Doubles; Integration, Contract, DB/API & Flow Testing; E2E, Compose UI, ADB Device QA & CI Gates; Property-Based Testing, Fuzzing & Mutation Testing; Snapshot, Visual Regression & Golden-File Testing; Async, Concurrency, Race-Condition & Stress Testing; AI, RAG & Agent Evaluation; Performance, Load & Soak Testing; Flaky-Test Triage, Coverage Strategy & Quality CI; QA Strategy Gallery & Master Index). Patch revision of v1/v1.1, same 21 pages: Pack 9 p.1 adds the QA-M14 rotation callout and the QA-M15 device-result format — now with storage location docs/qa/device_results.json, timestamp_utc, suite_name, and the 24-hour flake SLA.
+
+Fit here: QA-M14 (ActivityScenario.recreate() + StateRestorationTester) is P21's acceptance shape for rotation survival; QA-M15 is the recording format for the eight outstanding device checks. Caveat: the "Full QA-M14/QA-M15" title overstates — only M15 changed in v1.2; M14 is byte-identical to v1.1, and the test-data-builders callout is still dropped (carry as a workspace rule, not a book citation).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/qa-master-handbook-notes.md` on Phoenix's side.
