@@ -197,3 +197,13 @@ Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent workin
 Fit here: QA-M14 (ActivityScenario.recreate() + StateRestorationTester) is P21's acceptance shape for rotation survival; QA-M15 is the recording format for the eight outstanding device checks. Caveat: the "Full QA-M14/QA-M15" title overstates — only M15 changed in v1.2; M14 is byte-identical to v1.1, and the test-data-builders callout is still dropped (carry as a workspace rule, not a book citation).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/qa-master-handbook-notes.md` on Phoenix's side.
+
+# Android Gradle KTS, NDK & 16 KB Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `android_gradle_kts_ndk_16kb_complete_masterbook_13_4qnk.pdf` — Android Gradle KTS, NDK & 16 KB Complete 10-Pack Masterbook, all 10 packs, 21 pp, no version printed (KTS + Version Catalogs; Flavors; BOMs, KSP & Convention Plugins; R8; NDK/CMake/ABIs; Play 16 KB Compliance; Signing & bundletool; Build Speed & Cache Isolation; Android CI/CD; Gallery & Decoder). Deep dive on the Kotlin 10-pack's Pack 3, expanded to a full set.
+
+Fit here: D1/D2/D3 (targetSdk 36, minified/R8 release, 16 KB proof). Pack 6 is the first complete 16 KB treatment (linker flag + zipalign -P 16 + readelf CI gate); Pack 9 is the reference for the P24 workflow half (assemblePlayCandidate + zipalign + .so check), still Glenn-applies.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/android-gradle-kts-ndk-16kb-master-handbook-notes.md` on Phoenix's side.
