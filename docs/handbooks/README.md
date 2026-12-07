@@ -167,3 +167,13 @@ Fit here. LIGHT-MEDIUM. Atlas is SQLDelight, not Room — Pack 6's staged Migrat
 Decisions for Glenn: D7 — Atlas Auto Backup posture: back up nothing (MemoirForge shape), back up the atlas database deliberately, or leave the current default-ON posture? Decide deliberately, not by accident.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/offline-backup-restore-portability-master-handbook-notes.md` on Phoenix's side.
+
+# Jetpack Compose Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `00_Jetpack_Compose_Master_For_Dummies_Handbook_0_f9bk.pdf` — Jetpack Compose Complete 10-Pack Masterbook, all 10 packs, 63 pp, no version printed (UI & Screen Architecture; Canvas HUDs, Maps & Audio/EQ; Motion, Gestures & AGSL Shaders; Architecture, StateFlow & Data; Testing, ADB QA & Release; Material 3 Theming & Adaptive; AI, Voice & Hardware Quick-Peek; Visual UI Wireframe Gallery; Full-Screen Archetypes Gallery; Master Index & Prompt-Builder)
+
+Fit here: 37 files use androidx.compose. Pack 1's splash rule (installSplashScreen gated on real readiness) is the C1/C6 shape; Pack 4's collectAsStateWithLifecycle rule is the C18 fix; rotation survival via rememberSaveable / StateRestorationTester is the C8/P21 shape.
+
+Working notes (tuned to this repo): `~/workspace/knowledge/jetpack-compose-handbook-notes.md` on Phoenix's side.
