@@ -207,3 +207,13 @@ Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent workin
 Fit here: D1/D2/D3 (targetSdk 36, minified/R8 release, 16 KB proof). Pack 6 is the first complete 16 KB treatment (linker flag + zipalign -P 16 + readelf CI gate); Pack 9 is the reference for the P24 workflow half (assemblePlayCandidate + zipalign + .so check), still Glenn-applies.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/android-gradle-kts-ndk-16kb-master-handbook-notes.md` on Phoenix's side.
+
+# Android Security Hardening Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `android_security_hardening_complete_masterbook_3_lky8.pdf` — Android Security Hardening Complete 10-Pack Masterbook, all 10 packs, 21 pp, no version printed (Secrets, Android Keystore & Cryptography; Network/TLS/OkHttp/WebView; Manifest/IPC/Storage/R8; Biometrics, CryptoObject & StrongBox; SQLCipher, Scoped Storage & Privacy; Deep Links, Intent Redirection & Tapjacking; NDK Memory Safety, JNI & ELF; OAuth2 PKCE, Passkeys & Sessions; Security Testing, R8 & SHA CI; Threat-Surface Gallery, Superset Decoder & Prompt-Builder). 10-pack expansion of the original 4-pack; Packs 1–3 unchanged, Packs 4–9 new, Pack 10 revised.
+
+Fit here: Pack 1's Tink AES256-GCM + Keystore shape matches Atlas's DataStore + Tink key provider (AndroidKeyProvider.kt); Pack 3's data_extraction_rules guidance is the D2D-transfer-hole (N3) fix shape; the R8/CI-gate packs back the signing/distribution gate.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/android-sec-master-handbook-notes.md` on Phoenix's side.
