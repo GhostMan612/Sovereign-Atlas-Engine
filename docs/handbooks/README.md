@@ -177,3 +177,13 @@ Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent workin
 Fit here: 37 files use androidx.compose. Pack 1's splash rule (installSplashScreen gated on real readiness) is the C1/C6 shape; Pack 4's collectAsStateWithLifecycle rule is the C18 fix; rotation survival via rememberSaveable / StateRestorationTester is the C8/P21 shape.
 
 Working notes (tuned to this repo): `~/workspace/knowledge/jetpack-compose-handbook-notes.md` on Phoenix's side.
+
+# SQL & SQLite Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `sql_sqlite_complete_masterbook_2_1837.pdf` — SQL & SQLite Complete 10-Pack Masterbook, all 10 packs, 24 pp (Core Queries, Joins, Grouping & CTEs; FTS5, JSONB, sqlite-vec & Graph CTEs; Indexing, WAL PRAGMAs, Migrations & Pitfalls; Window Functions & Keyset Pagination; Transactions, WAL & Lock Elimination; Schema Craft: STRICT & Triggers; Covering Indexes & EXPLAIN PLAN; Migrations, Backups & Recovery; Python, Room, Node & CI Gates; Schema Gallery & Master Index). 10-pack expansion of the original 4-pack; Packs 1–3 unchanged, Packs 4–9 new, Pack 10 revised (18-row superset decoder).
+
+Fit here: Atlas reads MBTiles through raw SQLiteDatabase plus SQLDelight. Pack 3's 5 production PRAGMAs + Pack 5's WAL/lock rules are the B14 fix shape (no WAL/busy-timeout on cache open).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/sql-sqlite-master-handbook-notes.md` on Phoenix's side.
