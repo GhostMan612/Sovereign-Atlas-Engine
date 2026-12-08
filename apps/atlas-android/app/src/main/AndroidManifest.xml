@@ -43,7 +43,7 @@
         <provider android:name="com.google.firebase.provider.FirebaseInitProvider" tools:node="remove" />
         <activity
             android:name=".MainActivity"
-            android:theme="@style/Theme.SplashScreen.Atlas"
+            android:theme="@style/Theme.Atlas.Launcher"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
