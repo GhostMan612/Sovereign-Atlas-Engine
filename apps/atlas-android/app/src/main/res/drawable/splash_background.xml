@@ -23,8 +23,14 @@
   none. Atlas has no red-light mode; nothing red-light is built here.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Base: same charcoal as the system splash background (#10151C). -->
-    <item android:drawable="#10151C" />
+    <!-- Base: same charcoal as the system splash background (#10151C).
+         A raw color literal is not a drawable to aapt, so it is a solid
+         shape rather than android:drawable="#10151C". -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#10151C" />
+        </shape>
+    </item>
     <!-- Topography, full-bleed. -->
     <item>
         <bitmap

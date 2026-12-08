@@ -192,7 +192,12 @@ final class SplashScreenWiringTest {
         assertNotEquals("Splash background must not be plain white", "#FFFFFF", splashBackground)
         val background = parse("src/main/res/drawable/splash_background.xml")
         val items = background.getElementsByTagName("item")
-        val base = (items.item(0) as Element).getAttribute("android:drawable")
+        val baseItem = items.item(0) as Element
+        val shapes = baseItem.getElementsByTagName("shape")
+        assertTrue("Launch background base must be a solid shape", shapes.length > 0)
+        val solids = (shapes.item(0) as Element).getElementsByTagName("solid")
+        assertTrue("Launch background base shape must have a solid color", solids.length > 0)
+        val base = (solids.item(0) as Element).getAttribute("android:color")
         assertNotEquals("Launch background base must not be plain black", "#000000", base)
         assertNotEquals("Launch background base must not be plain white", "#FFFFFF", base)
     }
