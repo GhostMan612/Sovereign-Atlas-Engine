@@ -1,15 +1,15 @@
 # Sovereign-Atlas-Engine — repo state snapshot
 
-**Date:** 7 Dec 2026
-**Generated from live state** (`gh api` / `gh pr list` / `gh issue list` / local clone at `origin/main`), not from memory.
+**Date:** 8 Dec 2026
+**Generated from live state** (`gh api`), not from memory. Refresh of the 7 Dec snapshot (which described main `896dd7bd`); this version describes main `ade99059`.
 
 ## Head
 
 - **Repo:** `GhostMan612/Sovereign-Atlas-Engine`
-- **Main:** `896dd7bd65ae0f6af2a98a8a7f8a5803f787b69e`
-  (`docs(knowledge-base): closeout decisions + repo state snapshot (2026-12-06) (#28)`)
-- **Local clone:** `~/workspace/repos/Sovereign-Atlas-Engine` (main `a937bd2` before #28; resync owed after this merge)
-- **Main CI:** run `47743752673` on `a937bd2` succeeded 6 Dec 2026; run `47944312170` on `896dd7bd` in progress at snapshot time — re-verify before treating main as green.
+- **Main:** `ade99059add3a7468c654b6d86412488984e534a`
+  (`docs(cognitive-root): add soul/intent/memory/brain repo-root files (pilot) (#61)`)
+- **Local clone:** `~/workspace/repos/Sovereign-Atlas-Engine` (main `a937bd2` at last check 7 Dec 2026; resync owed after the merges below)
+- **Main CI:** run `48028174227` on `ade99059` succeeded 8 Dec 2026 (verified live ~09:54 CST).
 
 ## Merge rule (standing, Glenn, 7 Dec 2026 ~17:17 CST)
 
@@ -21,29 +21,42 @@ after confirming the merge succeeded, as a separate step, never chained.
 Red stays open. This supersedes the earlier per-PR approval posture and
 lifts the "no merges" guardrail for REA copy PRs. Repos with no CI have
 nothing verifiably green, so nothing merges there until CI exists.
+Merges run through `gh pr ready` + `gh pr merge --squash` — the raw REST
+merge/ready endpoints 404 on this token.
 
 ## Open pull requests — 0
 
-PR #28 (closeout decisions + this snapshot) merged 7 Dec 2026 as `896dd7bd`;
-its branch `docs/knowledge-base-2026-12-06` was auto-deleted on merge
-(verified absent). No open PRs remain.
+No open PRs. Merged since the 7 Dec snapshot: #57 (REPO_STATE refresh,
+`1a63b173`), #59 (splash Layer 1, `5b6a86f`), #60 (Kotlin & Android
+10-Pack handbook, `5f14e78e`), #58 (state handoff, `644bba68`), #61
+(4-file foundation, `ade99059`). All branches auto-deleted on merge
+(verified absent).
 
-## Handbooks on main — 15 sets
+## Handbooks on main — 16 sets
 
-All 15 brain sets assessed as needed for this repo are on main
-(`docs/handbooks/`, 15 PDFs, README 48,943 bytes / 219 lines at `a937bd2`):
+All 16 brain sets assessed as needed for this repo are on main
+(`docs/handbooks/`, 16 PDFs, README 50,311 bytes / 227 lines at `ade99059`):
 
-Geo/MapLibre, Android Sensors/GNSS/CameraX, Git/CI-CD, Play Billing &
+Geo/MapLibre v1.2, Android Sensors/GNSS/CameraX, Git/CI-CD, Play Billing &
 Store Release, Offline Mesh/CRDT v1.1, Transit/GTFS, OSS Licensing/
 Compliance/SBOM v1.1, Multimedia/MediaStore/FFmpeg/Whisper, Android
 Background/Sensors/Thermal v1.1, Offline Backup/Restore/Encrypted
 Portability, Jetpack Compose, SQL/SQLite, Testing & QA v1.2 Patched,
-Android Gradle/KTS/NDK/16 KB, Android Security Hardening.
+Android Gradle/KTS/NDK/16 KB, Android Security Hardening, Kotlin &
+Android 10-Pack.
 
 Merge history: 33/34 PRs in merge run 1 (6 Dec, `ec1b005` → `2dbadf6`),
 5 handbook PRs #52–#56 in merge run 2 (`2dbadf6` → `a937bd2`), #28
-(`a937bd2` → `896dd7bd`). Only #28 was held, pending the go-ahead this
-snapshot's merge relied on.
+(`a937bd2` → `896dd7bd`), #57 (`896dd7bd` → `1a63b173`), #59
+(`1a63b173` → `5b6a86f`), #60 (`5b6a86f` → `5f14e78e`), #58
+(`5f14e78e` → `644bba68`), #61 (`644bba68` → `ade99059`).
+
+## 4-file foundation — on main
+
+`soul.md`, `intent.md`, `memory.md`, `brain.md` at the repo root (PR #61,
+509 lines, Vision PR #47 pilot pattern, Atlas-specific). The files point
+at real state (`docs/state/`, live PRs, real decisions) rather than
+duplicating it; the loop comes from running, not from the files.
 
 ## Open issues — 3
 
@@ -64,7 +77,8 @@ snapshot's merge relied on.
 - **Geo adversarial audit, 4 Dec 2026 — NOT RECONCILED, no green light.**
   Audited main `ec1b005`, 4 tracks: 3 blockers / 29 majors / 35 minors —
   67 unique findings (72 raw, 5 cross-track duplicates merged).
-  Report: `~/workspace/your_files/sovereign-atlas-adversarial-audit-2026-12-04.md`.
+  Report: `~/workspace/your_files/sovereign-atlas-adversarial-audit-2026-12-04.md`
+  and the on-repo copy in `docs/state/`.
   30 consolidated plans (P1–P30). Merged as code: P1 #45, P2 #32, P4 #29,
   P5 #36, P6 #39, P8 #35, P9 #42, P10 #46, P11 #31, P13 #34, P14 #37,
   P15 #38, P16 #40, P17 #43, P18 #44, P19 #48, P21 #41, P22 #33, P23 #50,
@@ -91,15 +105,25 @@ snapshot's merge relied on.
   D11 numbers call); Organic Maps two-pass KML style model is the shape
   for G1; OM `DepthLayer` enum is the shape for G5; no candidate answers
   G3. Nothing copied into the repo; building gated on Glenn's go.
-- **Pass 2 IN FLIGHT (dispatched 7 Dec ~12:49 CST):** top 12 deep,
-  decomp-REA into clean rooms under `~/workspace/rea-cleanrooms/atlas-engine/`
-  (Glenn decision B, 12:26–12:27 CST). Report to
-  `~/workspace/your_files/atlas-engine-rea-pass-2-2026-12-07.md`.
-- **Auto-copy authorized 7 Dec ~14:37 CST (global, scope §8):**
-  differentiators first, GUI/UI/UX second; permissive only with
-  attribution; GPL/AGPL and proprietary as clean-room spec only; each copy
-  its own draft PR; merges under the standing rule above. Queued behind the
-  pass-2 report landing.
+- **Pass 2 DONE 7 Dec 2026:** top 12 deep, decomp-REA into clean rooms
+  under `~/workspace/rea-cleanrooms/atlas-engine/` (Glenn decision B).
+  Report: `~/workspace/your_files/atlas-engine-rea-pass-2-2026-12-07.md`
+  and the on-repo copy in `docs/state/`.
+- **Auto-copy:** authorized globally 7 Dec ~14:37 CST, but BLOCKED for
+  Atlas on the repo-license call — Atlas has no repo-level LICENSE file
+  (license endpoint 404s), so the copy ledger stays copied 0, rewritten 0,
+  ideas-only 12/12 until Glenn names a license.
+
+## Masterbook check-ins (8 Dec 2026)
+
+- **00:07 CST — NEED-NEW + NEEDS-UPDATE.** Missing set: Kotlin & Android
+  10-pack (placed as PR #60, merged). Stale: Geo D14 glyph gate,
+  Meshtastic absent from the Geo book, QA D15 non-compliance.
+- **02:44 CST — NEEDS-UPDATE, NEED-NEW none.** Drive re-listed live:
+  64 sets + 1 zip, unchanged since 00:07. Nothing newly missing, no new
+  placements. The three staleness items stand.
+- **09:54 CST — NEEDS-UPDATE, NEED-NEW none.** Drive re-listed live:
+  64 sets + 1 zip, still unchanged. Same three staleness items.
 
 ## GGUF
 
@@ -109,6 +133,8 @@ snapshot's merge relied on.
   via SAF, never the storage root — confirmed as a standing rule 7 Dec
   ~16:52 CST; the root location was reversed 6 Dec and is not to be
   re-proposed. If Atlas ever adopts the shared store, that is the path.
+  (Note: the path is capital-D `Documents` — lowercase `documents` is a
+  different directory on Android.)
 
 ## Release hold
 
@@ -116,19 +142,21 @@ snapshot's merge relied on.
   6 Dec 2026; the freeze is lifted. Tag ruleset `27326032` remains active
   and must not be touched.
 
-## Live catches — verified at main `ec1b005` on 6 Dec 2026, unchanged since (no code merges after)
+## Live catches — verified at main `ec1b005` on 6 Dec 2026, re-verified live 8 Dec 2026
 
 - **C15 — heading-up throttle still live.** `AndroidHeadingSource.kt:86`
   registers the rotation-vector sensor with `SensorManager.SENSOR_DELAY_UI`
   and there is no filtering/throttling in the heading path;
   `AtlasMap.kt:1043-1050` calls `rotateMap(map, -degrees)` on every heading
-  event while heading-up is active. No deadband, no throttle.
-- **Glyphs/sprites still `.keep`-only.**
-  `apps/atlas-android/app/src/main/assets/glyphs/` and
+  event while heading-up is active. No deadband, no throttle. D11 numbers
+  (book 3°/5 Hz vs audit ~0.5–1°/10 Hz vs REA ~1° consensus) still Glenn's
+  call.
+- **Glyphs/sprites still `.keep`-only.** `apps/atlas-android/app/src/main/assets/glyphs/` and
   `apps/atlas-android/app/src/main/assets/sprites/` each contain only a
-  0-byte `.keep` file. This is the exact state Geo D14's extended Pack 9 §4
-  CI check is meant to fail on (see
-  `docs/decisions/masterbook-closeout-2026-12-06.md`).
+  0-byte `.keep` file (verified in the main tree 8 Dec). This is the exact
+  state Geo D14's extended Pack 9 §4 CI check is meant to fail on (see
+  `docs/decisions/masterbook-closeout-2026-12-06.md`). No `package.json`
+  exists anywhere in the repo.
 - **Known rendering trap (unchanged):** `style.addLayerBelow(layer, anchor)`
   has produced a layer that exists in `style.layers` and never paints; plain
   `addLayer` works. (G5 device verdict still open.)
