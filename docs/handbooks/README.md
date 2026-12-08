@@ -217,3 +217,11 @@ Reference set handed over by Glenn, 6 Dec 2026. Keep in repo so any agent workin
 Fit here: Pack 1's Tink AES256-GCM + Keystore shape matches Atlas's DataStore + Tink key provider (AndroidKeyProvider.kt); Pack 3's data_extraction_rules guidance is the D2D-transfer-hole (N3) fix shape; the R8/CI-gate packs back the signing/distribution gate.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/android-sec-master-handbook-notes.md` on Phoenix's side.
+
+# Kotlin & Android Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 8 Dec 2026. Keep in repo so any agent working the app can read the same source.
+
+- `kotlin_android_complete_10_pack_masterbook_6_b7lf.pdf` — Kotlin & Android Complete 10-Pack Masterbook, all 10 packs, 25 pp, no version printed (Core Kotlin, Coroutines & Flow; Architecture, Room, Hilt & WorkManager; Gradle KTS, NDK, 16 KB & ADB QA; Networking, OkHttp & Offline Sync; Lifecycle, Process Death & Navigation; Foreground Services (API 34–36) & Doze; Scoped Storage, SAF & DataStore; Performance, Memory & Baseline Profiles; Kotlin Testing, Turbine & UI QA; Visual Gallery, Decoder & Master Index).
+
+Fit here: the base lens for the whole Kotlin codebase — Pack 1 (coroutines/Flow/StateFlow) and Pack 5 (SavedStateHandle, process death, rotation survival) are P21/C8's reference; Pack 3 deepens the placed Gradle/NDK book for D1/D2/D3 and P24/P25; Pack 6 is the FGS/Doze reference for AtlasTacticalService; Pack 7 matches Atlas's DataStore + Tink + SAF surface; Pack 9 companions the placed Testing & QA v1.2 book. Caveat: Pack 2's Room/Hilt/WorkManager stack is NOT Atlas's — Atlas has no Hilt/Dagger, no Room, no WorkManager (raw SQLiteDatabase for MBTiles, SQLDelight elsewhere, no WorkManager chains); those sections are reference-only, not the app's architecture.
