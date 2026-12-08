@@ -41,12 +41,12 @@ class WorkflowReleaseFirewallTests(unittest.TestCase):
         self.workflows = self.root / ".github" / "workflows"
         self.workflows.mkdir(parents=True)
         self.contents = b"name: approved baseline\non: [pull_request]\n"
-        self.baseline = {"atlas.yaml": digest(self.contents)}
-        (self.workflows / "atlas.yaml").write_bytes(self.contents)
+        self.baseline = {"atlas-ci-safe.yml": digest(self.contents)}
+        (self.workflows / "atlas-ci-safe.yml").write_bytes(self.contents)
 
     def test_exact_baseline_matches_and_line_endings_are_normalized(self):
         self.assertEqual([], scan(self.root, self.baseline))
-        (self.workflows / "atlas.yaml").write_bytes(self.contents.replace(b"\n", b"\r\n"))
+        (self.workflows / "atlas-ci-safe.yml").write_bytes(self.contents.replace(b"\n", b"\r\n"))
         self.assertEqual([], scan(self.root, self.baseline))
 
     def test_ambiguous_and_indirect_release_paths_differ_from_baseline(self):
@@ -59,7 +59,7 @@ class WorkflowReleaseFirewallTests(unittest.TestCase):
         )
         for addition in additions:
             with self.subTest(addition=addition):
-                (self.workflows / "atlas.yaml").write_bytes(self.contents + addition)
+                (self.workflows / "atlas-ci-safe.yml").write_bytes(self.contents + addition)
                 self.assertTrue(scan(self.root, self.baseline))
 
     def test_additional_or_missing_workflow_is_denied(self):
@@ -67,11 +67,11 @@ class WorkflowReleaseFirewallTests(unittest.TestCase):
         extra.write_bytes(b"name: extra\n")
         self.assertTrue(scan(self.root, self.baseline))
         extra.unlink()
-        (self.workflows / "atlas.yaml").unlink()
+        (self.workflows / "atlas-ci-safe.yml").unlink()
         self.assertTrue(scan(self.root, self.baseline))
 
     def test_symlinked_workflow_is_denied(self):
-        path = self.workflows / "atlas.yaml"
+        path = self.workflows / "atlas-ci-safe.yml"
         path.unlink()
         target = self.root / "external.yml"
         target.write_bytes(self.contents)
