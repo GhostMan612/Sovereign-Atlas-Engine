@@ -1,9 +1,11 @@
 # Sovereign-Atlas-Engine — state handoff index
 
-**Date:** 7 Dec 2026
-**Base:** main `1a63b1735db90cdf93917434db2f2034ec1ecdcf` (docs(repo-state) refresh, PR #57)
-**Snapshot source:** live state verified 7 Dec 2026 — `gh api` (0 open PRs, issues #9/#10/#16 open, main CI green on `1a63b173`)
+**Date:** 8 Dec 2026 (refresh; original placement 7 Dec 2026)
+**Base:** main `ade99059add3a7468c654b6d86412488984e534a` (4-file foundation, PR #61)
+**Snapshot source:** live state verified 8 Dec 2026 ~09:54 CST — `gh api` (0 open PRs, issues #9/#10/#16 open, main CI run `48028174227` success on `ade99059`)
 **Model:** Vision handoff model — this file is the live-state index for the handoff placed under `docs/state/`.
+
+**Refresh note (8 Dec 2026):** the header state below is updated to main `ade99059` (PRs #58, #60, #61 merged since the 7 Dec placement). The file inventory table is unchanged — it records the 7 Dec placement as placed; the placed files themselves are untouched by this refresh.
 
 This PR places the inventoried handoff-grade workspace files into the repo as a
 single snapshot. Draft only; Glenn decides merges. No code in this PR is new
@@ -13,13 +15,13 @@ records. No decompiled content is included anywhere in this PR.
 
 ## Repo state at snapshot time
 
-- **Main:** `1a63b173` — main CI run `47945803103` success.
-- **Open PRs:** 0 (PR #28 merged `896dd7bd`; PR #57 merged `1a63b173`; both branches auto-deleted).
+- **Main:** `ade99059` — main CI run `48028174227` success.
+- **Open PRs:** 0 (PR #58 state handoff merged `644bba68`; PR #60 Kotlin & Android 10-pack merged `5f14e78e`; PR #61 4-file foundation merged `ade99059`; all branches auto-deleted).
 - **Open issues:** #16 (Meshtastic protobuf licensing — LEGAL blocker before any SDK/APK distribution), #10 (release job / signed APK artifacts), #9 (Meshtastic ToRadio/FromRadio BLE+USB — code landed, pending physical radio verification).
-- **Handbooks on main:** 15 sets, 15 PDFs under `docs/handbooks/` (verified live from the API tree at `1a63b173`). The fleet inventory said 16 — that is a miscount; it is 15. No handbook PDF is re-placed in this PR.
+- **Handbooks on main:** 16 sets, 16 PDFs under `docs/handbooks/` (verified live from the API tree at `ade99059`; the Kotlin & Android 10-pack landed as PR #60 after the 7 Dec placement, which correctly counted 15 at the time). Root foundation files `soul.md` / `intent.md` / `memory.md` / `brain.md` on main since PR #61.
 - **Freeze:** ruleset `27326190` ("Release hold - freeze main") verified disabled 6 Dec 2026. Tag ruleset `27326032` remains active.
 - **Audit:** Geo/MapLibre adversarial audit, 4 Dec 2026 — NOT RECONCILED (3 blockers / 29 majors / 35 minors, 67 unique findings). 21 of 30 plans merged as code; P24/P25 Gradle halves merged; P3, P7, P12, P20, P24/P25 workflow halves, P26, P27, P28 remain specced/gated.
-- **Local clone:** `~/workspace/repos/Sovereign-Atlas-Engine` was at `a937bd2` at snapshot time; resync to `1a63b173` owed.
+- **Local clone:** `~/workspace/repos/Sovereign-Atlas-Engine` was at `a937bd2` at last check 7 Dec 2026; resync to `ade99059` owed.
 - **GGUF:** Atlas has no on-device GGUF usage. Canonical shared store for ALL Sovereign Android apps is `Documents/.Sovereign_GGUFs` (`/storage/emulated/0/Documents/.Sovereign_GGUFs`), via SAF, never the storage root — standing rule confirmed 7 Dec ~16:52 CST.
 
 ## Open decisions carried as open
@@ -30,6 +32,7 @@ records. No decompiled content is included anywhere in this PR.
 - **G5** — `addLayerBelow` device verdict for P20 (one device check before migrating call sites).
 - **Issue #16** — Meshtastic protobuf licensing disposition (legal; not resolvable from code). REA pass 2 sharpened it, did not close it.
 - **Atlas repo license** — Atlas has NO repo-level LICENSE file (verified live). Gates REA auto-copy: the pass-2 copy ledger is copied 0, rewritten 0, ideas-only 12/12 until Glenn names a license.
+- **4-file foundation** — merged as PR #61 (8 Dec, `ade99059`): `soul.md` / `intent.md` / `memory.md` / `brain.md` at the repo root, Vision PR #47 pattern, Atlas-specific.
 
 ## REA status
 
