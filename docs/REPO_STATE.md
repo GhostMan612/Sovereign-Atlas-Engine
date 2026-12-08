@@ -1,15 +1,15 @@
 # Sovereign-Atlas-Engine — repo state snapshot
 
 **Date:** 8 Dec 2026
-**Generated from live state** (`gh api`), not from memory. Refresh of the 7 Dec snapshot (which described main `896dd7bd`); this version describes main `ade99059`.
+**Generated from live state** (`gh api`), not from memory. Refresh of the 7 Dec snapshot (which described main `896dd7bd`); this version describes main `3d6d0ac5` (refresh 2, after PR #63).
 
 ## Head
 
 - **Repo:** `GhostMan612/Sovereign-Atlas-Engine`
-- **Main:** `ade99059add3a7468c654b6d86412488984e534a`
-  (`docs(cognitive-root): add soul/intent/memory/brain repo-root files (pilot) (#61)`)
+- **Main:** `3d6d0ac52dd0a6bb4d53c2ac5057dd5c5a20d57f`
+  (`test(a4): rename atlas.yaml fixtures to atlas-ci-safe.yml (P28 half) (#63)`)
 - **Local clone:** `~/workspace/repos/Sovereign-Atlas-Engine` (main `a937bd2` at last check 7 Dec 2026; resync owed after the merges below)
-- **Main CI:** run `48028174227` on `ade99059` succeeded 8 Dec 2026 (verified live ~09:54 CST).
+- **Main CI:** run `48150553883` on `3d6d0ac5` succeeded 8 Dec 2026 (verified live ~14:26 CST).
 
 ## Merge rule (standing, Glenn, 7 Dec 2026 ~17:17 CST)
 
@@ -29,13 +29,14 @@ merge/ready endpoints 404 on this token.
 No open PRs. Merged since the 7 Dec snapshot: #57 (REPO_STATE refresh,
 `1a63b173`), #59 (splash Layer 1, `5b6a86f`), #60 (Kotlin & Android
 10-Pack handbook, `5f14e78e`), #58 (state handoff, `644bba68`), #61
-(4-file foundation, `ade99059`). All branches auto-deleted on merge
+(4-file foundation, `ade99059`), #62 (state refresh, `69c846db`),
+#63 (P28 test-rename half, `3d6d0ac5`). All branches auto-deleted on merge
 (verified absent).
 
 ## Handbooks on main — 16 sets
 
 All 16 brain sets assessed as needed for this repo are on main
-(`docs/handbooks/`, 16 PDFs, README 50,311 bytes / 227 lines at `ade99059`):
+(`docs/handbooks/`, 16 PDFs, README 50,311 bytes / 227 lines at `3d6d0ac5`):
 
 Geo/MapLibre v1.2, Android Sensors/GNSS/CameraX, Git/CI-CD, Play Billing &
 Store Release, Offline Mesh/CRDT v1.1, Transit/GTFS, OSS Licensing/
@@ -49,7 +50,42 @@ Merge history: 33/34 PRs in merge run 1 (6 Dec, `ec1b005` → `2dbadf6`),
 5 handbook PRs #52–#56 in merge run 2 (`2dbadf6` → `a937bd2`), #28
 (`a937bd2` → `896dd7bd`), #57 (`896dd7bd` → `1a63b173`), #59
 (`1a63b173` → `5b6a86f`), #60 (`5b6a86f` → `5f14e78e`), #58
-(`5f14e78e` → `644bba68`), #61 (`644bba68` → `ade99059`).
+(`5f14e78e` → `644bba68`), #61 (`644bba68` → `ade99059`),
+#62 (`ade99059` → `69c846db`), #63 (`69c846db` → `3d6d0ac5`).
+
+## P26 / P27 / P28 triage (8 Dec 2026, fleet order turn 4)
+
+- **P28 test-rename half merged as #63.** 6 `atlas.yaml` fixtures →
+  `atlas-ci-safe.yml` in `tools/a4/tests/test_workflow_release_firewall.py`;
+  A4 suite 12/12 before and after, live main files. Workflow half
+  (concurrency, setup-gradle caching, firewall step, BASELINE update) is
+  Glenn-applies — spec `docs/state/atlas-reconciliation/specs/p28-ci-concurrency-cache-firewall.md`.
+  Firewall BASELINE re-verified 8 Dec: `01b86d0d...` exact match to recorded.
+- **P27 pre-proof GREEN on the VM:** publisher suite 23/23 (cryptography 46.0.7,
+  Python 3.12.3, live main files). 4 handoff errors under the VM's umask 0007
+  are environmental (`handoff.py:41` rejects group-writable sources); umask 0022
+  (CI default) passes. Workflow job is Glenn-applies.
+- **P26 laptop-only:** inventory step + regeneration need Gradle + Android SDK.
+  Real gate never runs in CI (fail-closed by design).
+- Status note: `docs/state/atlas-reconciliation/p26-p27-p28-status-2026-12-08.md`.
+
+## Living-repo rule (Glenn, 8 Dec 2026)
+
+Commit and push everything so the local laptop team can git pull and see exactly
+where the repo stands and pick up right where work left off — nothing essential
+stranded only in `~/workspace/`. The "life": fresh (or merged) artifact chain,
+fresh sovereign council chain, fresh (or merged) quad-found 4-part .md files,
+and EVERY push includes audit reports and docs. Atlas: quad-found files on main
+(#61); artifact chain (`docs/state/` + specs + REA reports + laptop handoff) on
+main; audit reports on main. **Council chain: Atlas has none** — the pilot lives
+in Pathfinder God (PR #111). Full history:
+`docs/state/living-repo-self-aware-scan-2026-12-08.md`.
+
+## Laptop handoff (8 Dec 2026)
+
+`docs/state/laptop-handoff-2026-12-08.md` — VM work exhausted; everything the VM
+cannot do (device, laptop/Gradle, workflow-scope, decision-gated) is specced there
+with exact paths, commands, refs, acceptance criteria, and verification.
 
 ## 4-file foundation — on main
 
