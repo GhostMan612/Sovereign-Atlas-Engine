@@ -1,26 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Atlas" parent="android:Theme.Material.NoActionBar">
-        <!-- Layer 1 launch background: the branded layer-list, so the frame
-             after the system splash exits (before Compose draws) is branded
-             too, not a flat color. -->
-        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowBackground">#10151C</item>
         <item name="android:statusBarColor">#10151C</item>
         <item name="android:navigationBarColor">#10151C</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowFullscreen">true</item>
-    </style>
-
-    <!-- Layer 1 launcher theme (HuntingDog P6 template): the activity theme
-         at window creation, so the very first frame is the branded
-         layer-list, not a flat color. Inherits the whole Layer 2 system
-         splash (background, animated icon, duration, post-splash theme)
-         from Theme.SplashScreen.Atlas; installSplashScreen() reads those
-         attributes from this theme unchanged. Dark-only by design (see
-         splash_background.xml): the splash runs before the darkTheme
-         preference is read and the app defaults to dark. -->
-    <style name="Theme.Atlas.Launcher" parent="Theme.SplashScreen.Atlas">
-        <item name="android:windowBackground">@drawable/splash_background</item>
     </style>
 
     <style name="Theme.SplashScreen.Atlas" parent="Theme.SplashScreen.IconBackground">
